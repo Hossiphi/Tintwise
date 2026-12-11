@@ -5,7 +5,7 @@
 import { deltaEMatrix } from "./color";
 import { edt } from "./edt";
 import { dilate, thin } from "./outlines";
-import { connectedRegions } from "./regions";
+import { connectedRegions, innerDistance } from "./regions";
 
 const N8 = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]] as const;
 
@@ -119,10 +119,14 @@ export function closeGaps(mask: Uint8Array, w: number, h: number, ppm: number): 
  *  shading without a line of its own disappears. Shapes smaller than `minArea` and the lines
  *  themselves are given to the neighboring shapes, which then meet in the middle of each line.
  *  With `colorEdges`, larger areas of a clearly different color (ΔE2000 ≥ `contrast`) inside a
- *  shape stay separate shapes. `L` = color index per pixel, `lab` = Lab colors of the indices.
- *  Returns the shape id per pixel (0..n−1) and the color of every shape. */
+ *  shape stay separate shapes. Shapes narrower than 2 × `minRadius` cannot be colored (the lines
+ *  would cover them) and are given to their neighbors as well; shapes narrower than 2 ×
+ *  `inkRadius` (hairline gaps between two lines) are returned in `narrow`, to be inked. `L` =
+ *  color index per pixel, `lab` = Lab colors of the indices. Returns the shape id per pixel
+ *  (0..n−1) and the color of every shape. */
 export function lineArtRegions(lines: Uint8Array, L: Int32Array, lab: Float32Array, w: number, h: number,
-  minArea: number, colorEdges: boolean, contrast: number): { R: Int32Array; colorOf: Int32Array; n: number } {
+  minArea: number, minRadius: number, inkRadius: number, colorEdges: boolean, contrast: number):
+  { R: Int32Array; colorOf: Int32Array; n: number; narrow: Uint8Array } {
   const N = w * h, k = lab.length / 3;
   const shapes = connectedRegions(Int32Array.from(lines), w, h);
   const isLine = (p: number) => lines[p] === 1;
@@ -145,8 +149,9 @@ export function lineArtRegions(lines: Uint8Array, L: Int32Array, lab: Float32Arr
   // provisional ids: shape ids, or new ids for kept color areas inside a shape
   const id = new Int32Array(N);
   const colorOf: number[] = [-1];
+  const parentOf: number[] = [0]; // for color areas: the shape they lie in
   const shapeId = new Int32Array(shapes.n + 1);
-  for (let r = 1; r <= shapes.n; r++) if (major[r] >= 0) { shapeId[r] = colorOf.length; colorOf.push(major[r]); }
+  for (let r = 1; r <= shapes.n; r++) if (major[r] >= 0) { shapeId[r] = colorOf.length; colorOf.push(major[r]); parentOf.push(0); }
   for (let p = 0; p < N; p++) if (!isLine(p)) id[p] = shapeId[shapes.reg[p]];
   if (colorEdges) {
     const dE = deltaEMatrix(lab, k);
@@ -158,14 +163,43 @@ export function lineArtRegions(lines: Uint8Array, L: Int32Array, lab: Float32Arr
       const kv = parts.colorOf[q];
       if (kv < 0) continue;
       const s = Math.floor(kv / k), c = kv % k, m = colorOf[s];
-      if (c !== m && parts.area[q] >= 2 * minArea && dE[c * k + m] >= contrast) { newId[q] = colorOf.length; colorOf.push(c); }
+      if (c !== m && parts.area[q] >= minArea && dE[c * k + m] >= contrast) { newId[q] = colorOf.length; colorOf.push(c); parentOf.push(s); }
     }
     for (let p = 0; p < N; p++) { const q = newId[parts.reg[p]]; if (q && id[p]) id[p] = q; }
   }
-  // lines and tiny shapes go to the nearest shape
+  // too narrow shapes (slivers along the lines, thin shading strips): color areas go back to
+  // their shape, other shapes to the neighbors
+  const radius = new Float32Array(colorOf.length);
+  const dist = innerDistance(id, w, h);
+  for (let p = 0; p < N; p++) if (id[p] && dist[p] > radius[id[p]]) radius[id[p]] = dist[p];
+  const narrow = new Uint8Array(N);
+  // color areas inside a shape (cheeks, a heart) only border thin color edges: a lower minimum
+  const minColorRadius = 0.6 * minRadius;
+  for (let p = 0; p < N; p++) {
+    const v = id[p];
+    if (!v || radius[v] >= (parentOf[v] ? minColorRadius : minRadius)) continue;
+    if (!parentOf[v] && radius[v] < inkRadius) narrow[p] = 1;
+    id[p] = parentOf[v] && radius[parentOf[v]] >= minRadius ? parentOf[v] : 0;
+  }
+  // removed shapes go as a whole to the neighbor most of their pixels are closest to (split
+  // pixel by pixel, the new border would zigzag through them); the lines are split between the
+  // shapes on both sides, so the shapes meet in the middle of each line
   const keep = Uint8Array.from(id, (v) => (v ? 1 : 0));
   const { nearest } = edt(keep, w, h);
-  for (let p = 0; p < N; p++) if (!id[p] && nearest[p] >= 0) id[p] = id[nearest[p]];
+  const votes = new Map<number, Map<number, number>>();
+  for (let p = 0; p < N; p++) {
+    if (id[p] || isLine(p) || nearest[p] < 0) continue;
+    const r = shapes.reg[p], t = id[nearest[p]];
+    let m = votes.get(r);
+    if (!m) { m = new Map(); votes.set(r, m); }
+    m.set(t, (m.get(t) ?? 0) + 1);
+  }
+  const target = new Map<number, number>();
+  for (const [r, m] of votes) target.set(r, [...m.entries()].sort((a, b) => b[1] - a[1])[0][0]);
+  for (let p = 0; p < N; p++) {
+    if (id[p] || nearest[p] < 0) continue;
+    id[p] = isLine(p) ? id[nearest[p]] : target.get(shapes.reg[p]) ?? id[nearest[p]];
+  }
   // compact ids 0..n−1 (only shapes that still own pixels)
   const remap = new Int32Array(colorOf.length).fill(-1);
   const colors: number[] = [];
@@ -175,7 +209,7 @@ export function lineArtRegions(lines: Uint8Array, L: Int32Array, lab: Float32Arr
     if (remap[v] < 0) { remap[v] = colors.length; colors.push(Math.max(0, colorOf[v])); }
     R[p] = remap[v];
   }
-  return { R, colorOf: Int32Array.from(colors), n: colors.length };
+  return { R, colorOf: Int32Array.from(colors), n: colors.length, narrow };
 }
 
 /** All "ink" of the picture: starting from the detected outlines, every connected pixel in the
@@ -203,6 +237,26 @@ export function followLineColor(mask: Uint8Array, lab: Float32Array, w: number, 
     }
   }
   return count > 0.4 * n ? mask.slice() : ink;
+}
+
+/** Cleans up the ink: small breaks and hairline gaps are closed (morphological closing with a
+ *  disc of radius `r`), tiny light holes in it are filled and tiny specks of ink removed. */
+export function cleanInk(ink: Uint8Array, w: number, h: number, r: number, minArea: number): Uint8Array {
+  const n = w * h;
+  const grown = Uint8Array.from(edt(ink, w, h).dist2, (d) => (d <= r * r ? 1 : 0));
+  const outside = edt(Uint8Array.from(grown, (v) => 1 - v), w, h).dist2;
+  const closed = Uint8Array.from(outside, (d) => (d > r * r ? 1 : 0));
+  for (let p = 0; p < n; p++) if (ink[p]) closed[p] = 1;
+  // tiny holes and specks (8-connected ink, 4-connected holes – see connectedRegions)
+  const parts = connectedRegions(Int32Array.from(closed), w, h);
+  const atBorder = new Uint8Array(parts.n + 1);
+  for (let x = 0; x < w; x++) { atBorder[parts.reg[x]] = 1; atBorder[parts.reg[(h - 1) * w + x]] = 1; }
+  for (let y = 0; y < h; y++) { atBorder[parts.reg[y * w]] = 1; atBorder[parts.reg[y * w + w - 1]] = 1; }
+  for (let p = 0; p < n; p++) {
+    const q = parts.reg[p];
+    if (parts.area[q] < minArea && !(parts.colorOf[q] === 0 && atBorder[q])) closed[p] = 1 - parts.colorOf[q];
+  }
+  return closed;
 }
 
 /** Simplifies a label map to at most `maxRegions` connected regions: the smallest region is

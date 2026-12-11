@@ -2,7 +2,7 @@
 
 import type { RGBImage, Result, Settings } from "./types";
 import { deltaEMatrix, imageToLab, labToRgb, rgbToLab } from "./color";
-import { closeGaps, followLineColor, limitRegions, lineArtRegions } from "./coloring";
+import { cleanInk, closeGaps, followLineColor, limitRegions, lineArtRegions } from "./coloring";
 import { colorOutlines, maskContours } from "./contours";
 import { detectOutlines, dilate, innerStrokes, substituteOutlines, type OutlineDetection } from "./outlines";
 import { edt } from "./edt";
@@ -14,19 +14,24 @@ import { mixingRecipes } from "./mixing";
 import { placeNumbers } from "./numbers";
 import { colorStats, mergePalette, sortPalette } from "./palette";
 import {
-  connectedRegions, DETAIL_MIN_MM2, DETAIL_MIN_WIDTH_MM, protectDetails, removeSmallRegions, restoreSeparations, smoothEdges,
+  connectedRegions, DETAIL_MIN_MM2, innerDistance, DETAIL_MIN_WIDTH_MM, protectDetails, removeSmallRegions, restoreSeparations, smoothEdges,
 } from "./regions";
 
 export type Progress = (fraction: number, text: string) => void;
 
-/** Light spots enclosed by ink and smaller than `maxArea`: mask with color index + 1 per pixel
- *  (0 = no hole) and the colors that occur. The color of a spot is its most frequent color. */
-function inkHoles(ink: Uint8Array, L: Int32Array, w: number, h: number, maxArea: number): { mask: Int32Array; colors: number[] } {
+/** Light spots enclosed by ink, smaller than `maxArea` and at least 2 × `minRadius` wide (no
+ *  hairline gaps): mask with color index + 1 per pixel (0 = no hole) and the colors that occur.
+ *  The color of a spot is its most frequent color. */
+function inkHoles(ink: Uint8Array, L: Int32Array, w: number, h: number, maxArea: number,
+  minRadius: number): { mask: Int32Array; colors: number[] } {
   const R = connectedRegions(Int32Array.from(ink), w, h);
+  const radius = new Float32Array(R.n + 1);
+  const dist = innerDistance(R.reg, w, h);
+  for (let p = 0; p < R.reg.length; p++) if (dist[p] > radius[R.reg[p]]) radius[R.reg[p]] = dist[p];
   const atBorder = new Uint8Array(R.n + 1);
   for (let x = 0; x < w; x++) { atBorder[R.reg[x]] = 1; atBorder[R.reg[(h - 1) * w + x]] = 1; }
   for (let y = 0; y < h; y++) { atBorder[R.reg[y * w]] = 1; atBorder[R.reg[y * w + w - 1]] = 1; }
-  const isHole = (r: number) => R.colorOf[r] === 0 && !atBorder[r] && R.area[r] <= maxArea;
+  const isHole = (r: number) => R.colorOf[r] === 0 && !atBorder[r] && R.area[r] <= maxArea && radius[r] >= minRadius;
   const votes = new Map<number, Map<number, number>>();
   for (let p = 0; p < L.length; p++) {
     const r = R.reg[p];
@@ -103,7 +108,9 @@ export function processImage(input: RGBImage, st: Settings, name: string, progre
   let outlines: OutlineDetection | null = null;
   if (st.detectOutlines) {
     progress(0.06, "Looking for outlines");
-    const d = detectOutlines(rgb, W, H, ppm);
+    // whether a picture has drawn lines does not depend on the print size: detect them at the
+    // scale of an A4 motif (297 mm on the long side), whatever the chosen format
+    const d = detectOutlines(rgb, W, H, Math.max(W, H) / 297);
     if (d.used) outlines = d;
   }
   const lineLab = outlines ? rgbToLab(...outlines.color) : null;
@@ -135,7 +142,10 @@ export function processImage(input: RGBImage, st: Settings, name: string, progre
   progress(0.35, "Merging colors and smoothing regions");
 
   const minAreaPx = st.minArea * ppm * ppm;
-  const minRadiusPx = 0.5 * st.minWidth * ppm;
+  // coloring page from line art: the shapes come from the lines, the colors only have to be
+  // found – so the colors are computed finely (small details such as a heart keep their color)
+  const lineArt = coloring && !!outlines;
+  const minRadiusPx = 0.5 * (lineArt ? Math.min(st.minWidth, 1) : st.minWidth) * ppm;
   const detailMinPx = DETAIL_MIN_MM2 * ppm * ppm;
   let separatedTotal = 0;
 
@@ -163,7 +173,7 @@ export function processImage(input: RGBImage, st: Settings, name: string, progre
       for (let p = 0; p < N; p++) if (rim[p]) { L0[p] = L0in[nearest[p]]; grown[p] = 1; }
       protect = grown;
     }
-    const sm = st.smoothing; // smoothing strength chosen by the user
+    const sm = lineArt ? Math.min(st.smoothing, 1) : st.smoothing; // smoothing strength chosen by the user
     let L = smoothEdges(L0, W, H, n, 0.45 * ppm * sm, 0.8 * ppm * sm, t, protect);
     L = removeSmallRegions(L, W, H, sal, minAreaPx, minRadiusPx, st.focus, protect);
     L = smoothEdges(L, W, H, n, 0.25 * ppm * sm, 0.45 * ppm * sm, t, protect);
@@ -213,9 +223,17 @@ export function processImage(input: RGBImage, st: Settings, name: string, progre
     ink = followLineColor(outlines.mask, lab, W, H, lineLab!, 18);
     const lines = closeGaps(outlines.mask, W, H, ppm);
     for (let p = 0; p < N; p++) if (ink[p]) lines[p] = 1;
-    shapes = lineArtRegions(lines, L, centers, W, H, minAreaPx, st.colorEdges, st.detailContrast);
+    // shapes must be wide enough to color between the thick lines (≥ 2.2 mm; fixed, so the line
+    // width stays a drawing-only setting)
+    const minRadius = Math.max(2, 1.1 * ppm);
+    shapes = lineArtRegions(lines, L, centers, W, H, minAreaPx, minRadius, Math.max(1.5, 0.375 * ppm), st.colorEdges,
+      st.detailContrast);
+    // hairline gaps between two lines are inked: the two lines become one thick line
+    for (let p = 0; p < N; p++) if (shapes.narrow[p]) ink[p] = 1;
+    // close small breaks and hairline gaps in the ink, remove crumbs
+    ink = cleanInk(ink, W, H, Math.max(1, Math.round(0.25 * ppm)), 0.8 * ppm * ppm);
     // light spots enclosed by ink (eye highlights, segments of a lime slice) stay open in the ink
-    holes = inkHoles(ink, L, W, H, 40 * ppm * ppm);
+    holes = inkHoles(ink, L, W, H, 40 * ppm * ppm, Math.max(1.5, 0.5 * ppm));
     L = Int32Array.from(shapes.R, (r) => shapes!.colorOf[r]);
   } else if (coloring) {
     progress(0.78, "Simplifying regions");
@@ -245,7 +263,7 @@ export function processImage(input: RGBImage, st: Settings, name: string, progre
     // outlines of every shape (also between shapes of the same color) and the drawn strokes inside them
     progress(0.85, "Tracing outlines");
     const colorOf = shapes.colorOf.map((c) => renumber[c]);
-    const inkSigma = Math.max(0.8, 0.2 * ppm);
+    const inkSigma = Math.max(1, 0.4 * ppm * Math.sqrt(Math.max(st.smoothing, 0.25) / 2.5));
     solidLoops.push(...maskContours(ink!, W, H, inkSigma));
     for (const c of holes!.colors) {
       const m = Uint8Array.from(holes!.mask, (v) => (v === c + 1 ? 1 : 0));

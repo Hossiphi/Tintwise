@@ -121,7 +121,11 @@ winking eye – are always kept.
   to about 3 mm in the lines are closed, so every shape is really closed, and each shape between
   the lines gets the color that covers most of it; shading without a line of its own disappears.
   All borders are drawn at least as thick as the chosen *Line width*. Shapes down to 4 mm² are
-  kept.
+  kept; shapes narrower than about 2 mm (too narrow to color between thick lines) are merged into
+  their neighbor, and hairline gaps between two lines are inked, so they become one thick line.
+  Small breaks, pinholes and crumbs in the ink are cleaned up and its edges smoothed. Whether a picture
+  has drawn lines is decided independently of the chosen format, and the colors of such a page
+  are computed finely, so small details such as a heart keep their color even on small formats.
 - Without drawn outlines (photos, flat illustrations, or the switch off), the regions are
   simplified until there are at most *Maximum regions* of them.
 
