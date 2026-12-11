@@ -108,7 +108,9 @@ with the defaults (motif A4, 20 colors) and change one setting at a time.
 **Paint by numbers / Coloring page.** Two tabs, each keeps its own settings. *Paint by numbers*
 gives a classic template with numbered regions and light gray lines that disappear under the
 paint. *Coloring page* gives a page for children that looks like a page from a coloring book: no
-numbers, heavy black lines (1.2 mm), smoother borders and 10 colors; the *Colored Template* shows
+numbers, heavy black lines (1.2 mm) and smoother borders. Its colors are as fine as the picture
+allows (up to 50 colors, minimum color distance 1): on a coloring page the number of colors does not
+make the page more complicated – the lines decide that. The *Colored Template* shows
 the colored page with its black lines. The coloring page defaults were tuned on several cartoon
 pictures so that facial details – eyes with their highlights, nose, mouth, tongue, cheeks, a
 winking eye – are always kept.
@@ -127,7 +129,15 @@ winking eye – are always kept.
   has drawn lines is decided independently of the chosen format, and the colors of such a page
   are computed finely, so small details such as a heart keep their color even on small formats.
 - Without drawn outlines (photos, flat illustrations, or the switch off), the regions are
-  simplified until there are at most *Maximum regions* of them.
+  merged until there are at most *Maximum regions* of them. The weakest borders go first: regions
+  too small or too narrow to color, then shading and similar tones (differences in lightness count
+  less than differences in hue), while strong edges between objects stay. Small details that stand
+  out from everything around them – eyes, a nose, a mouth – are kept. Each region gets the palette
+  color closest to its average color, and the borders are smoothed into calm curves. Details do not
+  count against *Maximum regions*; *Detail contrast* and *Minimum width* decide what counts as a
+  detail and what is too narrow to color. Single thin dark strokes in the picture – a closed eye,
+  a mouth – are too thin to be regions; with *Reuse drawn outlines* on they are printed as black
+  lines, like in a line drawing.
 
 **Reuse drawn outlines.** If the picture already has drawn outlines (comics, cartoons, line art),
 Tintwise detects them and uses them as the template lines. For paint by numbers, the regions are
@@ -148,7 +158,7 @@ does not get lines). On by default; off: every shape between the drawn lines has
 simplest page.
 
 **Maximum regions** (coloring page without drawn outlines only) – the template is simplified
-until it has at most this many regions; the smallest regions are merged into their neighbors.
+until it has at most this many regions; the weakest borders are removed first (see above).
 ◀ fewer, larger regions, good for small children · ▶ more regions and details.
 
 **Line width** (mm) – the width of the outlines in the PDF and the preview; changes are shown
@@ -177,7 +187,9 @@ motif gets smaller when the aspect ratios differ.
 <img src="docs/options/crop.png" width="760">
 
 **Number of colors** – how many paint colors the template uses. It is capped at the number of
-distinguishable colors in the picture.
+distinguishable colors in the picture. Note that painted and digital pictures contain many very
+similar nuances (soft gradients, blended edges): at a minimum color distance of 1 even a picture
+that looks like 15 flat colors offers 40–50 distinguishable ones.
 ◀ fewer colors give a simpler template with fewer, larger regions ·
 ▶ more colors give more shades and details, but more regions.
 

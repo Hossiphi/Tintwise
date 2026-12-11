@@ -48,7 +48,7 @@ const TIPS: Record<string, { title: string; text: string; left?: string; right?:
   },
   maxRegions: {
     title: "Maximum regions",
-    text: "Coloring page from a picture without drawn outlines: the template is simplified until it has at most this many regions – the smallest regions are merged into their neighbors. Not used when drawn outlines are reused (their shapes are kept).",
+    text: "Coloring page from a picture without drawn outlines: the template is simplified until it has at most this many regions – the weakest borders (shading, similar tones) are removed first, strong edges between objects and small details such as eyes stay. Small details (eyes, spots – see <i>Detail contrast</i>) do not count against the limit. Not used when drawn outlines are reused (their shapes are kept).",
     left: "fewer, larger regions – good for small children",
     right: "more regions and details",
   },
@@ -78,7 +78,7 @@ const TIPS: Record<string, { title: string; text: string; left?: string; right?:
   },
   colors: {
     title: "Number of colors",
-    text: "How many paint colors the template uses. It is capped at the number of distinguishable colors in the picture.",
+    text: "How many paint colors the template uses. It is capped at the number of distinguishable colors in the picture – which depends on the minimum color distance: soft gradients and blended edges give many very similar nuances, so at a distance of 1 even a picture with about 15 flat colors offers 40–50. Coloring pages use up to 50 by default: there the lines decide how complicated the page is, not the colors.",
     left: "fewer colors – a simpler template with fewer, larger regions",
     right: "more colors – more shades and details, but more regions",
   },

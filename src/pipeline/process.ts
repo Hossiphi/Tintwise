@@ -2,7 +2,7 @@
 
 import type { RGBImage, Result, Settings } from "./types";
 import { deltaEMatrix, imageToLab, labToRgb, rgbToLab } from "./color";
-import { cleanInk, closeGaps, followLineColor, limitRegions, lineArtRegions } from "./coloring";
+import { cleanInk, closeGaps, followLineColor, lineArtRegions, mergeRegions, smoothRegions } from "./coloring";
 import { colorOutlines, maskContours } from "./contours";
 import { detectOutlines, dilate, innerStrokes, substituteOutlines, type OutlineDetection } from "./outlines";
 import { edt } from "./edt";
@@ -106,12 +106,14 @@ export function processImage(input: RGBImage, st: Settings, name: string, progre
   // outlines already drawn in the picture are reused as template lines: the regions are computed
   // as usual, then the line regions are substituted by their neighbors (see cleanUp)
   let outlines: OutlineDetection | null = null;
+  let thinStrokes: Uint8Array | null = null;
   if (st.detectOutlines) {
     progress(0.06, "Looking for outlines");
     // whether a picture has drawn lines does not depend on the print size: detect them at the
     // scale of an A4 motif (297 mm on the long side), whatever the chosen format
     const d = detectOutlines(rgb, W, H, Math.max(W, H) / 297);
     if (d.used) outlines = d;
+    else if (coloring) thinStrokes = d.mask; // no line art, but single drawn strokes (a closed eye, a mouth)
   }
   const lineLab = outlines ? rgbToLab(...outlines.color) : null;
   progress(0.1, "Edge-preserving smoothing");
@@ -145,6 +147,9 @@ export function processImage(input: RGBImage, st: Settings, name: string, progre
   // coloring page from line art: the shapes come from the lines, the colors only have to be
   // found – so the colors are computed finely (small details such as a heart keep their color)
   const lineArt = coloring && !!outlines;
+  // coloring page without drawn lines: facial details must survive the strong simplification, so
+  // details are protected from a lower contrast on (the slider value is tuned for color edges)
+  const detailContrast = coloring && !outlines ? Math.min(st.detailContrast, 15) : st.detailContrast;
   const minRadiusPx = 0.5 * (lineArt ? Math.min(st.minWidth, 1) : st.minWidth) * ppm;
   const detailMinPx = DETAIL_MIN_MM2 * ppm * ppm;
   let separatedTotal = 0;
@@ -154,7 +159,7 @@ export function processImage(input: RGBImage, st: Settings, name: string, progre
     const dE = deltaEMatrix(centers, n);
     // protect high-contrast tiny details (mouth, nostril, ...) from smoothing / minimum size
     let protect = protectDetails(L0in, W, H, dE, n, sal, minAreaPx, minRadiusPx, detailMinPx,
-      0.5 * DETAIL_MIN_WIDTH_MM * ppm, st.detailContrast);
+      0.5 * DETAIL_MIN_WIDTH_MM * ppm, detailContrast);
     let L0 = L0in;
     if (protect.some((v) => v)) {
       // widen details by 1 px: otherwise too fine to paint and for the outline
@@ -174,14 +179,17 @@ export function processImage(input: RGBImage, st: Settings, name: string, progre
       protect = grown;
     }
     const sm = lineArt ? Math.min(st.smoothing, 1) : st.smoothing; // smoothing strength chosen by the user
-    let L = smoothEdges(L0, W, H, n, 0.45 * ppm * sm, 0.8 * ppm * sm, t, protect);
+    // coloring pages: no finer treatment in the focus (one blur per color instead of two – with
+    // many colors this is most of the computing time)
+    const s2 = (fine: number, coarse: number) => (coloring ? [0.5 * (fine + coarse), 0.5 * (fine + coarse)] : [fine, coarse]);
+    let L = smoothEdges(L0, W, H, n, ...s2(0.45 * ppm * sm, 0.8 * ppm * sm) as [number, number], t, protect);
     L = removeSmallRegions(L, W, H, sal, minAreaPx, minRadiusPx, st.focus, protect);
-    L = smoothEdges(L, W, H, n, 0.25 * ppm * sm, 0.45 * ppm * sm, t, protect);
+    L = smoothEdges(L, W, H, n, ...s2(0.25 * ppm * sm, 0.45 * ppm * sm) as [number, number], t, protect);
     L = removeSmallRegions(L, W, H, sal, minAreaPx, minRadiusPx, st.focus, protect);
     // very light final smoothing (also for the staircase edges of protected details)
     L = smoothEdges(L, W, H, n, 0.12 * ppm * Math.max(sm, 0.5), 0.12 * ppm * Math.max(sm, 0.5), t);
     // separate same-colored sections again that were separate in the original
-    const r = restoreSeparations(L, L0, W, H, dE, n, minAreaPx, st.detailContrast);
+    const r = restoreSeparations(L, L0, W, H, dE, n, minAreaPx, detailContrast);
     separatedTotal = r.separated;
     // reused outlines (with numbers): the narrow line regions are replaced by the neighboring
     // regions (coloring pages fill the shapes between the lines instead, see below)
@@ -213,7 +221,7 @@ export function processImage(input: RGBImage, st: Settings, name: string, progre
   // coloring pages: with drawn lines, the lines come first and the shapes between them are
   // filled with their main color; without, the regions are simplified for children
   const sigma = Math.max(1, 0.25 * ppm * Math.sqrt(Math.max(st.smoothing, 0.25)));
-  let shapes: ReturnType<typeof lineArtRegions> | null = null;
+  let shapes: { R: Int32Array; colorOf: Int32Array; n: number } | null = null;
   let holes: { mask: Int32Array; colors: number[] } | null = null;
   let ink: Uint8Array | null = null;
   if (coloring && outlines) {
@@ -226,18 +234,29 @@ export function processImage(input: RGBImage, st: Settings, name: string, progre
     // shapes must be wide enough to color between the thick lines (≥ 2.2 mm; fixed, so the line
     // width stays a drawing-only setting)
     const minRadius = Math.max(2, 1.1 * ppm);
-    shapes = lineArtRegions(lines, L, centers, W, H, minAreaPx, minRadius, Math.max(1.5, 0.375 * ppm), st.colorEdges,
+    const art = lineArtRegions(lines, L, centers, W, H, minAreaPx, minRadius, Math.max(1.5, 0.375 * ppm), st.colorEdges,
       st.detailContrast);
+    shapes = art;
     // hairline gaps between two lines are inked: the two lines become one thick line
-    for (let p = 0; p < N; p++) if (shapes.narrow[p]) ink[p] = 1;
+    for (let p = 0; p < N; p++) if (art.narrow[p]) ink[p] = 1;
     // close small breaks and hairline gaps in the ink, remove crumbs
     ink = cleanInk(ink, W, H, Math.max(1, Math.round(0.25 * ppm)), 0.8 * ppm * ppm);
     // light spots enclosed by ink (eye highlights, segments of a lime slice) stay open in the ink
     holes = inkHoles(ink, L, W, H, 40 * ppm * ppm, Math.max(1.5, 0.5 * ppm));
     L = Int32Array.from(shapes.R, (r) => shapes!.colorOf[r]);
   } else if (coloring) {
+    // without drawn lines: regions are merged along their weakest edges until few are left, so the
+    // outlines of the objects stay and shading disappears; then the borders are smoothed
     progress(0.78, "Simplifying regions");
-    L = limitRegions(L, W, H, Math.round(st.maxRegions), centers);
+    // minimum width and detail contrast follow the sliders (detail contrast 15 → ΔE 20 here)
+    const merged = mergeRegions(L, lab, W, H, Math.round(st.maxRegions), centers, minAreaPx, Math.max(2, minRadiusPx),
+      DETAIL_MIN_MM2 * ppm * ppm, 60 * ppm * ppm, (4 / 3) * detailContrast);
+    const R = smoothRegions(merged.R, merged.n, W, H, 0.6 * ppm * Math.sqrt(Math.max(st.smoothing, 0.25) / 2.5), minAreaPx);
+    shapes = { R, colorOf: merged.colorOf, n: merged.n };
+    L = Int32Array.from(R, (r) => merged.colorOf[r]);
+    // single thin dark strokes of the picture (closed eyes, mouths – too thin to be regions) are
+    // printed in black, like the lines of a line drawing
+    if (thinStrokes) ink = cleanInk(thinStrokes, W, H, Math.max(1, Math.round(0.25 * ppm)), 0.8 * ppm * ppm);
   }
 
   // sort and renumber the palette
@@ -252,7 +271,8 @@ export function processImage(input: RGBImage, st: Settings, name: string, progre
   const paletteLab = new Float32Array(3 * kFinal);
   order.forEach((c, i) => paletteLab.set(centers.subarray(3 * c, 3 * c + 3), 3 * i));
   const paletteRgb = order.map((_, i) => labToRgb(paletteLab[3 * i], paletteLab[3 * i + 1], paletteLab[3 * i + 2]));
-  const note = available < k
+  // (coloring pages use as many colors as the picture offers: the maximum is only a limit)
+  const note = available < k && !coloring
     ? `At this size the image only has ${available} distinguishable colors (color distance ≥ ${st.minColorDistance} ΔE2000, paintable region size).`
     : "";
 
@@ -264,8 +284,8 @@ export function processImage(input: RGBImage, st: Settings, name: string, progre
     progress(0.85, "Tracing outlines");
     const colorOf = shapes.colorOf.map((c) => renumber[c]);
     const inkSigma = Math.max(1, 0.4 * ppm * Math.sqrt(Math.max(st.smoothing, 0.25) / 2.5));
-    solidLoops.push(...maskContours(ink!, W, H, inkSigma));
-    for (const c of holes!.colors) {
+    if (ink) solidLoops.push(...maskContours(ink, W, H, inkSigma));
+    for (const c of holes?.colors ?? []) {
       const m = Uint8Array.from(holes!.mask, (v) => (v === c + 1 ? 1 : 0));
       holeLoops.push({ color: renumber[c], loops: maskContours(m, W, H, inkSigma) });
     }

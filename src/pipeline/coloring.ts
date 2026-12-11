@@ -1,11 +1,11 @@
 // Coloring pages for children (template without numbers): few, large, closed shapes.
 // With drawn outlines the lines come first and the shapes between them are filled
-// (closeGaps + lineArtRegions); without outlines the regular regions are simplified (limitRegions).
+// (closeGaps + lineArtRegions); without outlines the regions are merged along their weakest edges (mergeRegions).
 
 import { deltaEMatrix } from "./color";
 import { edt } from "./edt";
 import { dilate, thin } from "./outlines";
-import { connectedRegions, innerDistance } from "./regions";
+import { connectedRegions, innerDistance, smoothEdges } from "./regions";
 
 const N8 = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]] as const;
 
@@ -115,7 +115,7 @@ export function closeGaps(mask: Uint8Array, w: number, h: number, ppm: number): 
   return out;
 }
 
-/** Shapes between the (closed) drawn lines. Every shape gets the color that covers most of it;
+/** Shapes between the (closed) drawn lines. Every shape gets the tone that covers most of it;
  *  shading without a line of its own disappears. Shapes smaller than `minArea` and the lines
  *  themselves are given to the neighboring shapes, which then meet in the middle of each line.
  *  With `colorEdges`, larger areas of a clearly different color (ΔE2000 ≥ `contrast`) inside a
@@ -140,12 +140,21 @@ export function lineArtRegions(lines: Uint8Array, L: Int32Array, lab: Float32Arr
     if (!hst) { hst = new Float64Array(k); hist.set(r, hst); }
     hst[L[p]]++;
   }
+  // the main tone: with a fine palette one tone is spread over several barely different colors,
+  // so every color also collects the votes of its close neighbors (ΔE2000 < 6)
+  const dE = deltaEMatrix(lab, k);
+  const dominant = (hst: Float64Array) => {
+    let best = 0, bestVotes = -1;
+    for (let c = 0; c < k; c++) {
+      if (!hst[c]) continue;
+      let v = 0;
+      for (let c2 = 0; c2 < k; c2++) if (dE[c * k + c2] < 6) v += hst[c2];
+      if (v > bestVotes) { bestVotes = v; best = c; }
+    }
+    return best;
+  };
   const major = new Int32Array(shapes.n + 1).fill(-1);
-  for (const [r, hst] of hist) {
-    let best = 0;
-    for (let c = 1; c < k; c++) if (hst[c] > hst[best]) best = c;
-    major[r] = best;
-  }
+  for (const [r, hst] of hist) major[r] = dominant(hst);
   // provisional ids: shape ids, or new ids for kept color areas inside a shape
   const id = new Int32Array(N);
   const colorOf: number[] = [-1];
@@ -154,16 +163,26 @@ export function lineArtRegions(lines: Uint8Array, L: Int32Array, lab: Float32Arr
   for (let r = 1; r <= shapes.n; r++) if (major[r] >= 0) { shapeId[r] = colorOf.length; colorOf.push(major[r]); parentOf.push(0); }
   for (let p = 0; p < N; p++) if (!isLine(p)) id[p] = shapeId[shapes.reg[p]];
   if (colorEdges) {
-    const dE = deltaEMatrix(lab, k);
+    // areas clearly different from the shape's main tone; barely different colors count as one
+    // tone (group leader: first color closer than ΔE2000 6)
+    const leader = Int32Array.from({ length: k }, (_, c) => c);
+    for (let c = 1; c < k; c++) for (let c2 = 0; c2 < c; c2++) if (leader[c2] === c2 && dE[c * k + c2] < 6) { leader[c] = c2; break; }
     const key = new Int32Array(N).fill(-1);
-    for (let p = 0; p < N; p++) if (id[p]) key[p] = id[p] * k + L[p];
+    for (let p = 0; p < N; p++) {
+      if (id[p] && dE[L[p] * k + colorOf[id[p]]] >= contrast) key[p] = id[p] * k + leader[L[p]];
+    }
     const parts = connectedRegions(key, w, h);
+    const partHist = new Map<number, Float64Array>();
+    for (let p = 0; p < N; p++) {
+      const q = parts.reg[p];
+      if (key[p] < 0 || parts.area[q] < minArea) continue;
+      let hst = partHist.get(q);
+      if (!hst) { hst = new Float64Array(k); partHist.set(q, hst); }
+      hst[L[p]]++;
+    }
     const newId = new Int32Array(parts.n + 1);
-    for (let q = 1; q <= parts.n; q++) {
-      const kv = parts.colorOf[q];
-      if (kv < 0) continue;
-      const s = Math.floor(kv / k), c = kv % k, m = colorOf[s];
-      if (c !== m && parts.area[q] >= minArea && dE[c * k + m] >= contrast) { newId[q] = colorOf.length; colorOf.push(c); parentOf.push(s); }
+    for (const [q, hst] of partHist) {
+      newId[q] = colorOf.length; colorOf.push(dominant(hst)); parentOf.push(Math.floor(parts.colorOf[q] / k));
     }
     for (let p = 0; p < N; p++) { const q = newId[parts.reg[p]]; if (q && id[p]) id[p] = q; }
   }
@@ -259,51 +278,171 @@ export function cleanInk(ink: Uint8Array, w: number, h: number, r: number, minAr
   return closed;
 }
 
-/** Simplifies a label map to at most `maxRegions` connected regions: the smallest region is
- *  merged into the neighbor it shares the longest border with (similar colors preferred). */
-export function limitRegions(L: Int32Array, w: number, h: number, maxRegions: number, lab: Float32Array): Int32Array {
-  const R = connectedRegions(L, w, h);
-  if (R.n <= maxRegions) return L;
-  const k = lab.length / 3;
-  const dE = deltaEMatrix(lab, k);
-  const adj: Map<number, number>[] = Array.from({ length: R.n + 1 }, () => new Map());
+/** Binary min-heap of merge candidates (cost, region a, region b, versions of a and b). */
+class MergeHeap {
+  private cost: number[] = []; private data: number[][] = [];
+  get size(): number { return this.cost.length; }
+  push(c: number, item: number[]): void {
+    this.cost.push(c); this.data.push(item);
+    let i = this.cost.length - 1;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (this.cost[p] <= this.cost[i]) break;
+      [this.cost[p], this.cost[i]] = [this.cost[i], this.cost[p]];
+      [this.data[p], this.data[i]] = [this.data[i], this.data[p]];
+      i = p;
+    }
+  }
+  pop(): number[] {
+    const top = this.data[0];
+    const lc = this.cost.pop()!, ld = this.data.pop()!;
+    if (this.cost.length) {
+      this.cost[0] = lc; this.data[0] = ld;
+      let i = 0;
+      for (;;) {
+        const l = 2 * i + 1, r = l + 1;
+        let m = i;
+        if (l < this.cost.length && this.cost[l] < this.cost[m]) m = l;
+        if (r < this.cost.length && this.cost[r] < this.cost[m]) m = r;
+        if (m === i) break;
+        [this.cost[m], this.cost[i]] = [this.cost[i], this.cost[m]];
+        [this.data[m], this.data[i]] = [this.data[i], this.data[m]];
+        i = m;
+      }
+    }
+    return top;
+  }
+}
+
+/** Coloring page from a picture without drawn lines: the regions of `L` are merged until at most
+ *  `maxRegions` are left. Merged first are small regions and regions whose actual colors (mean of
+ *  `lab`, the smoothed picture) are similar – shading and nuances –, while strong edges between
+ *  objects stay until the end (Ward-like cost: area-weighted squared color difference, eased by a
+ *  long shared border); regions too small or too narrow to color go first. Small regions that stand out strongly from all neighbors (an eye, a nose)
+ *  are kept and do not count against the limit. Every region gets the palette color (`centers`) closest to its mean color.
+ *  Returns the region id per pixel (0..n−1) and the color of every region. */
+export function mergeRegions(L: Int32Array, lab: Float32Array, w: number, h: number, maxRegions: number,
+  centers: Float32Array, minArea: number, minRadius: number, detailMin: number, detailMax: number, detailContrast: number):
+  { R: Int32Array; colorOf: Int32Array; n: number } {
+  const R0 = connectedRegions(L, w, h);
+  const n = R0.n;
+  // too narrow to color between thick lines: merged first, like too small regions
+  const radius = new Float32Array(n + 1);
+  const inner = innerDistance(R0.reg, w, h);
+  for (let p = 0; p < L.length; p++) if (inner[p] > radius[R0.reg[p]]) radius[R0.reg[p]] = inner[p];
+  const area = new Float64Array(n + 1), sum = new Float64Array(3 * (n + 1)), perim = new Float64Array(n + 1);
+  for (let p = 0; p < L.length; p++) {
+    const r = R0.reg[p];
+    area[r]++;
+    sum[3 * r] += lab[3 * p]; sum[3 * r + 1] += lab[3 * p + 1]; sum[3 * r + 2] += lab[3 * p + 2];
+  }
+  const adj: Map<number, number>[] = Array.from({ length: n + 1 }, () => new Map());
   const link = (a: number, b: number) => {
-    adj[a].set(b, (adj[a].get(b) ?? 0) + 1);
-    adj[b].set(a, (adj[b].get(a) ?? 0) + 1);
+    adj[a].set(b, (adj[a].get(b) ?? 0) + 1); adj[b].set(a, (adj[b].get(a) ?? 0) + 1);
+    perim[a]++; perim[b]++;
   };
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    const p = y * w + x, a = R.reg[p];
-    if (x + 1 < w && R.reg[p + 1] !== a) link(a, R.reg[p + 1]);
-    if (y + 1 < h && R.reg[p + w] !== a) link(a, R.reg[p + w]);
+    const p = y * w + x, a = R0.reg[p];
+    if (x + 1 < w && R0.reg[p + 1] !== a) link(a, R0.reg[p + 1]);
+    if (y + 1 < h && R0.reg[p + w] !== a) link(a, R0.reg[p + w]);
   }
-  const area = Float64Array.from(R.area);
-  const color = R.colorOf.slice();
-  const parent = Int32Array.from({ length: R.n + 1 }, (_, i) => i);
-  const alive = new Uint8Array(R.n + 1).fill(1);
-  alive[0] = 0;
-  let count = R.n;
-  while (count > maxRegions) {
-    let s = -1;
-    for (let r = 1; r <= R.n; r++) if (alive[r] && (s < 0 || area[r] < area[s])) s = r;
-    let best = -1, bestScore = -1;
-    for (const [t, len] of adj[s]) {
-      const score = len / (1 + dE[color[s] * k + color[t]] / 10);
-      if (score > bestScore) { bestScore = score; best = t; }
+  // shading changes mostly the lightness of a color, the border between two objects mostly the
+  // hue: lightness differences count less
+  const LW = 0.6;
+  const dist = (a: number, b: number) => Math.hypot(
+    LW * (sum[3 * a] / area[a] - sum[3 * b] / area[b]), sum[3 * a + 1] / area[a] - sum[3 * b + 1] / area[b],
+    sum[3 * a + 2] / area[a] - sum[3 * b + 2] / area[b]);
+  // details: small regions that differ strongly from every neighbor (full Lab distance: a dark
+  // eye on a light face differs mostly in lightness)
+  const fullDist = (a: number, b: number) => Math.hypot(
+    sum[3 * a] / area[a] - sum[3 * b] / area[b], sum[3 * a + 1] / area[a] - sum[3 * b + 1] / area[b],
+    sum[3 * a + 2] / area[a] - sum[3 * b + 2] / area[b]);
+  const isDetail = (a: number) => {
+    if (area[a] < detailMin || area[a] > detailMax) return false;
+    for (const b of adj[a].keys()) if (fullDist(a, b) < detailContrast) return false;
+    return adj[a].size > 0;
+  };
+  const cost = (a: number, b: number) => {
+    const small = Math.min(area[a], area[b]);
+    const detail = isDetail(a) || isDetail(b);
+    // unpaintable (too small or too narrow): merge first, into the most similar neighbor
+    if ((small < minArea || radius[a] < minRadius || radius[b] < minRadius) && !detail) return dist(a, b) * 1e-6;
+    const d = dist(a, b);
+    const share = adj[a].get(b)! / Math.min(perim[a], perim[b]); // 0..1: how much of the smaller region's border is shared
+    let c = (area[a] * area[b]) / (area[a] + area[b]) * d * d / (0.5 + share);
+    if (detail) c *= 1000; // details (eyes, nose, mouth) merge only when nothing else is left
+    return c;
+  };
+  const version = new Int32Array(n + 1);
+  const parent = Int32Array.from({ length: n + 1 }, (_, i) => i);
+  const heap = new MergeHeap();
+  for (let a = 1; a <= n; a++) for (const b of adj[a].keys()) if (a < b) heap.push(cost(a, b), [a, b, 0, 0]);
+  let count = n;
+  // details do not count against the limit (but at most twice the limit of them)
+  let details = 0;
+  for (let a = 1; a <= n; a++) if (isDetail(a)) details++;
+  const target = maxRegions + Math.min(details, 2 * maxRegions);
+  while (heap.size && count > target) {
+    const [a, b, va, vb] = heap.pop();
+    if (version[a] !== va || version[b] !== vb || parent[a] !== a || parent[b] !== b) continue;
+    // details (eyes, nose, mouth, spots) are kept and do not count against the limit – unless a
+    // picture has far too many of them
+    if (isDetail(a) || isDetail(b)) continue;
+    // merge the smaller region into the larger one
+    const [keep, gone] = area[a] >= area[b] ? [a, b] : [b, a];
+    const shared = adj[keep].get(gone) ?? 0;
+    parent[gone] = keep;
+    area[keep] += area[gone];
+    for (let c = 0; c < 3; c++) sum[3 * keep + c] += sum[3 * gone + c];
+    perim[keep] += perim[gone] - 2 * shared;
+    adj[keep].delete(gone);
+    for (const [t, len] of adj[gone]) {
+      if (t === keep) continue;
+      adj[t].delete(gone);
+      adj[keep].set(t, (adj[keep].get(t) ?? 0) + len);
+      adj[t].set(keep, (adj[t].get(keep) ?? 0) + len);
     }
-    alive[s] = 0; count--;
-    if (best < 0) continue;
-    parent[s] = best; area[best] += area[s];
-    for (const [t, len] of adj[s]) {
-      adj[t].delete(s);
-      if (t === best) continue;
-      adj[best].set(t, (adj[best].get(t) ?? 0) + len);
-      adj[t].set(best, (adj[t].get(best) ?? 0) + len);
+    adj[gone].clear();
+    count--;
+    // all candidates around the merged region are outdated (sizes, colors, details): new versions
+    version[keep]++;
+    for (const t of adj[keep].keys()) version[t]++;
+    for (const t of adj[keep].keys()) for (const u of adj[t].keys()) {
+      const [x, y] = t < u ? [t, u] : [u, t];
+      heap.push(cost(x, y), [x, y, version[x], version[y]]);
     }
-    adj[s].clear();
   }
   const root = (r: number): number => {
     while (parent[r] !== r) { parent[r] = parent[parent[r]]; r = parent[r]; }
     return r;
   };
-  return Int32Array.from(R.reg, (r) => color[root(r)]);
+  // compact ids and palette colors
+  const id = new Int32Array(n + 1).fill(-1);
+  const colorOf: number[] = [];
+  const k = centers.length / 3;
+  for (let r = 1; r <= n; r++) {
+    const q = root(r);
+    if (id[q] >= 0) continue;
+    id[q] = colorOf.length;
+    const m = [sum[3 * q] / area[q], sum[3 * q + 1] / area[q], sum[3 * q + 2] / area[q]];
+    let best = 0, bd = Infinity;
+    for (let c = 0; c < k; c++) {
+      const d = (centers[3 * c] - m[0]) ** 2 + (centers[3 * c + 1] - m[1]) ** 2 + (centers[3 * c + 2] - m[2]) ** 2;
+      if (d < bd) { bd = d; best = c; }
+    }
+    colorOf.push(best);
+  }
+  const R = Int32Array.from(R0.reg, (r) => id[root(r)]);
+  return { R, colorOf: Int32Array.from(colorOf), n: colorOf.length };
+}
+
+/** Smooths the borders of a region map (calm curves instead of pixel steps and wiggles) and gives
+ *  fragments smaller than `minArea` that the smoothing leaves behind to their neighbors. */
+export function smoothRegions(R: Int32Array, n: number, w: number, h: number, sigma: number, minArea: number): Int32Array {
+  const ones = new Float32Array(w * h).fill(1);
+  const S = smoothEdges(R, w, h, n, sigma, sigma, ones);
+  const parts = connectedRegions(S, w, h);
+  const keep = Uint8Array.from(parts.reg, (q) => (parts.area[q] >= minArea ? 1 : 0));
+  const { nearest } = edt(keep, w, h);
+  return Int32Array.from(S, (v, p) => (keep[p] || nearest[p] < 0 ? v : S[nearest[p]]));
 }

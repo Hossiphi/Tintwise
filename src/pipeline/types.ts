@@ -31,13 +31,13 @@ export const DEFAULT_SETTINGS: Settings = {
 
 /** Settings that every template type (tab) keeps separately, with their defaults: a coloring page
  *  for children gets bold, clearly smoother lines, fewer colors and larger regions. */
-export const MODE_KEYS = ["colors", "lineWidth", "smoothing", "minArea", "minWidth", "detailContrast", "maxRegions",
+export const MODE_KEYS = ["colors", "minColorDistance", "lineWidth", "smoothing", "minArea", "minWidth", "detailContrast", "maxRegions",
   "detectOutlines", "colorEdges"] as const;
 export type ModeValues = Pick<Settings, (typeof MODE_KEYS)[number]>;
 export const MODE_DEFAULTS: { numbers: ModeValues; coloring: ModeValues } = {
-  numbers: { colors: 20, lineWidth: 0.12, smoothing: 1, minArea: 5, minWidth: 1.6, detailContrast: 12, maxRegions: 80,
+  numbers: { colors: 20, minColorDistance: 5, lineWidth: 0.12, smoothing: 1, minArea: 5, minWidth: 1.6, detailContrast: 12, maxRegions: 80,
     detectOutlines: false, colorEdges: false },
-  coloring: { colors: 10, lineWidth: 1.2, smoothing: 2.5, minArea: 4, minWidth: 2.5, detailContrast: 25, maxRegions: 80,
+  coloring: { colors: 50, minColorDistance: 1, lineWidth: 1.2, smoothing: 2.5, minArea: 4, minWidth: 2.5, detailContrast: 25, maxRegions: 80,
     detectOutlines: true, colorEdges: true },
 };
 
