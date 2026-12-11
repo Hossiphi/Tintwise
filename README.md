@@ -44,7 +44,8 @@ fit into the printable area of an A4 sheet, the template is printed on two pages
   small for a number get a thin leader line.
 - **Mixing recipes** for every palette color from seven Liquitex Basics acrylics (see below).
   A spectral pigment-mixing model computes them.
-- **Live preview** that updates after every change, drag & drop, light and dark mode.
+- **Live preview** that updates after every change, explanations on mouse-over, drag & drop,
+  light and dark mode.
 
 ## The paints
 
@@ -81,7 +82,8 @@ The recipes come from a simulation and are guide values, so test-mix a small amo
 1. Open **https://hossiphi.github.io/Tintwise/**.
 2. Drop a picture onto the page or click the drop area to choose one, or click
    **Try the example picture**.
-3. Choose the final size and orientation and adjust the sliders. The preview recomputes after
+3. Choose the final size – a DIN format or *Custom size* in cm or inches – and the orientation,
+   then adjust the sliders. Hover over a setting to see what it does. The preview recomputes after
    every change, which takes a few seconds. Switch between *Original* (crop area marked),
    *Focus*, *Template*, *Palette* and *Example* at the top.
 4. Click **Save PDF …**. In Chrome and Edge you choose folder and file name, other browsers
@@ -90,52 +92,74 @@ The recipes come from a simulation and are guide values, so test-mix a small amo
 
 ## Options explained
 
-All examples use the example picture with the defaults (motif A4, 20 colors) and change one
-setting at a time.
+In the app, hover over a setting (or its ⓘ) to see the same explanation, including what happens
+when you move a slider to the left or to the right. All examples below use the example picture
+with the defaults (motif A4, 20 colors) and change one setting at a time.
 
-**Final size, orientation and crop.** These set the size of the finished painting. Larger sizes
-give more and finer regions. By default the picture is cropped around its focus so that it fills
-the format exactly. With *Crop to fill the format* switched off, the whole picture is kept and
-fitted into the format, which makes the motif smaller when the aspect ratios differ.
+**Final size.** The size of the finished painting: a DIN format, or *Custom size* to enter
+width × height in cm or inches – canvases often come in non-DIN sizes such as 40 × 50 cm or
+16 × 20 in. Larger sizes give more and finer regions. Printing is always on A4; larger motifs are
+split across several pages.
+
+**Orientation.** *Auto* follows the picture (a custom size is used exactly as entered).
+*Portrait* and *Landscape* turn the final format accordingly.
+
+**Crop to fill the format.** On: the picture is cropped around its focus so that it fills the
+format exactly, like a canvas. Off: the whole picture is kept and fitted into the format – the
+motif gets smaller when the aspect ratios differ.
 
 <img src="docs/options/crop.png" width="760">
 
-**Number of colors** is the number of paint colors. Fewer colors give a simpler template with
-fewer, larger regions. It is capped at the number of distinguishable colors in the picture.
+**Number of colors** – how many paint colors the template uses. It is capped at the number of
+distinguishable colors in the picture.
+◀ fewer colors give a simpler template with fewer, larger regions ·
+▶ more colors give more shades and details, but more regions.
 
 <img src="docs/options/colors.png" width="760">
 
-**Minimum color distance** sets how different two colors must be to stay separate (ΔE2000:
-about 2 is barely visible, 10 is clearly different). It decides how many colors the picture
-offers at most. All three examples ask for 50 colors.
+**Minimum color distance** – how different two colors must be to stay separate (ΔE2000: about 2
+is barely visible, 10 is clearly different). It decides how many colors the picture offers at
+most. All three examples ask for 50 colors.
+◀ subtle nuances stay separate, so more and very similar colors are possible ·
+▶ similar tones are merged into fewer, clearly different colors.
 
 <img src="docs/options/min_color_distance.png" width="760">
 
-**Focus weighting** sets how much the subject of the picture is preferred when colors are
-chosen. Higher values spend more of the color budget on the subject and simplify the background
-a little more. The examples use 8 colors, where the difference is easiest to see in the background.
+**Focus weighting** – how much the subject of the picture (see the *Focus* view) is preferred
+when colors are chosen. The examples use 8 colors, where the difference is easiest to see in the
+background.
+◀ 0 treats every part of the picture the same ·
+▶ more shades for the subject, the background is simplified a little more.
 
 <img src="docs/options/focus.png" width="760">
 
-**Detail contrast** controls small, high-contrast details such as eye highlights, eyelashes, the
-nose or the mouth. They are kept even when they are smaller or narrower than the minimum size,
-but only down to a tenth of the minimum area. Lower values keep more details, higher values give
-a cleaner template.
+**Detail contrast** – small, high-contrast details such as eye highlights, eyelashes, the nose
+or the mouth are kept even when they are smaller than the minimum size, down to a tenth of the
+minimum area.
+◀ more details are kept, even faint ones, which means more tiny regions ·
+▶ only very strong details are kept, which gives a cleaner template.
 
 <img src="docs/options/detail_contrast.png" width="760">
 
-**Minimum area** (mm²) and **minimum width** (mm) set the smallest regular region. Smaller
-regions are merged into their neighbors. Both mainly affect the background, because
-high-contrast details are protected (see above). Very small values change little, because
-smoothing already removes the tiniest regions.
+**Minimum area** (mm²) – the smallest regular region. Smaller regions are merged into their
+neighbors. It mainly affects the background, because high-contrast details are protected. Below
+about 5 mm² it changes little, because smoothing already removes the tiniest regions.
+◀ smaller regions are allowed: more detail, more tiny regions to paint ·
+▶ small regions are merged: fewer, larger regions that are easier to paint.
 
 <img src="docs/options/min_area.png" width="760">
 
+**Minimum width** (mm) – the narrowest regular region. Narrower strips are merged into their
+neighbors (high-contrast details excepted).
+◀ thin strips are allowed: finer lines, but harder to paint ·
+▶ only wide regions, comfortable for thicker brushes.
+
 <img src="docs/options/min_width.png" width="760">
 
-**Printer margin** is the border in mm that your printer cannot print on. It is left blank on
-every page, and the template parts are centered on the sheet. Raise it if your printer cuts off
-the edges.
+**Printer margin** – the border your printer cannot print on. It is left blank on every page,
+and the template parts are centered on the sheet.
+◀ less blank border, so more of each sheet is used ·
+▶ more blank border – choose this if your printer cuts off the edges.
 
 ## The PDF
 

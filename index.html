@@ -27,11 +27,15 @@
 
         <section>
           <h2>Motif</h2>
-          <div class="row">
-            <span>Final size</span>
+          <div class="label" data-tip="size">Final size <span class="i">i</span></div>
+          <div class="seg" id="sizeMode" data-tip="size">
+            <button data-v="din" class="on">DIN format</button><button data-v="custom">Custom size</button>
+          </div>
+          <div class="row" id="dinRow" data-tip="size">
+            <span>Format</span>
             <select id="format"></select>
           </div>
-          <div class="row custom" id="customRow" hidden>
+          <div class="row custom" id="customRow" data-tip="size" hidden>
             <input id="customW" type="text" inputmode="decimal" value="40" />
             <span class="times">×</span>
             <input id="customH" type="text" inputmode="decimal" value="50" />
@@ -39,15 +43,15 @@
               <button data-v="cm" class="on">cm</button><button data-v="in">in</button>
             </div>
           </div>
-          <div class="seg" id="orientation">
+          <div class="label" data-tip="orientation">Orientation <span class="i">i</span></div>
+          <div class="seg" id="orientation" data-tip="orientation">
             <button data-v="auto" class="on">Auto</button><button data-v="portrait">Portrait</button><button data-v="landscape">Landscape</button>
           </div>
-          <label class="switch">
+          <label class="switch" data-tip="crop">
             <input type="checkbox" id="crop" checked />
             <span class="track"></span>
-            <span>Crop to fill the format</span>
+            <span>Crop to fill the format <span class="i">i</span></span>
           </label>
-          <p class="hint">On: the motif fills the format exactly, cropped around the image focus. Off: the whole image is kept.</p>
           <p class="info" id="sizeInfo"></p>
         </section>
 
@@ -56,9 +60,6 @@
         <div class="actions">
           <button id="save" class="primary" disabled>Save PDF …</button>
           <button id="reset" class="secondary">Reset to defaults</button>
-          <div class="seg" id="theme">
-            <button data-v="light">Light</button><button data-v="system" class="on">System</button><button data-v="dark">Dark</button>
-          </div>
           <p class="hint">Everything runs locally in your browser – your picture is not uploaded.</p>
           <p class="hint"><a href="https://github.com/Hossiphi/Tintwise" target="_blank" rel="noopener">Source on GitHub</a></p>
         </div>
@@ -67,7 +68,10 @@
       <main>
         <div class="topbar">
           <div class="seg tabs" id="tabs"></div>
-          <span class="info" id="info"></span>
+          <span class="info grow" id="info"></span>
+          <div class="seg small theme" id="theme" title="Light / system / dark mode">
+            <button data-v="light">☀ Light</button><button data-v="system" class="on">System</button><button data-v="dark">☾ Dark</button>
+          </div>
         </div>
         <div class="stage" id="stage">
           <canvas id="view"></canvas>
@@ -84,6 +88,7 @@
         <footer class="status" id="status"></footer>
       </main>
     </div>
+    <div class="tooltip" id="tooltip" hidden></div>
     <script type="module" src="./src/main.ts"></script>
   </body>
 </html>

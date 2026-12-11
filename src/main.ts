@@ -8,22 +8,79 @@ import { labToRgb } from "./pipeline/color";
 import { focusCanvas, originalWithCrop, renderToCanvas } from "./render";
 
 type Key = "colors" | "minColorDistance" | "focus" | "detailContrast" | "minArea" | "minWidth" | "printerMargin";
-const SLIDERS: { title: string; items: [Key, string, number, number, number, (v: number) => string, string][] }[] = [
+const SLIDERS: { title: string; items: [Key, string, number, number, number, (v: number) => string][] }[] = [
   { title: "Colors", items: [
-    ["colors", "Number of colors", 2, 50, 1, (v) => v.toFixed(0), "At most as many as the image has distinguishable colors."],
-    ["minColorDistance", "Minimum color distance", 1, 15, 0.5, (v) => `${v.toFixed(1)} ΔE`, "More similar nuances are always merged into one color."],
-    ["focus", "Focus weighting", 0, 3, 0.1, (v) => v.toFixed(1), "How strongly nuances in the image focus are preferred. 0 = uniform."],
+    ["colors", "Number of colors", 2, 50, 1, (v) => v.toFixed(0)],
+    ["minColorDistance", "Minimum color distance", 1, 15, 0.5, (v) => `${v.toFixed(1)} ΔE`],
+    ["focus", "Focus weighting", 0, 3, 0.1, (v) => v.toFixed(1)],
   ] },
   { title: "Details", items: [
-    ["detailContrast", "Detail contrast", 5, 40, 1, (v) => `${v.toFixed(0)} ΔE`, "Lower = more small details such as a mouth or nostril are kept."],
-    ["minArea", "Minimum area", 1, 30, 0.5, (v) => `${v.toFixed(1)} mm²`, "Smallest regular paint region."],
-    ["minWidth", "Minimum width", 0.5, 5, 0.1, (v) => `${v.toFixed(1)} mm`, "Narrowest regular paint region."],
+    ["detailContrast", "Detail contrast", 5, 40, 1, (v) => `${v.toFixed(0)} ΔE`],
+    ["minArea", "Minimum area", 1, 30, 0.5, (v) => `${v.toFixed(1)} mm²`],
+    ["minWidth", "Minimum width", 0.5, 5, 0.1, (v) => `${v.toFixed(1)} mm`],
   ] },
   { title: "Printing", items: [
-    ["printerMargin", "Printer margin", 0, 15, 0.5, (v) => `${v.toFixed(1)} mm`, "Border your printer cannot print on. It is left blank on every page."],
+    ["printerMargin", "Printer margin", 0, 15, 0.5, (v) => `${v.toFixed(1)} mm`],
   ] },
 ];
-const CUSTOM = "custom";
+
+/** Explanations shown on mouse-over (same wording as in the README). */
+const TIPS: Record<string, { title: string; text: string; left?: string; right?: string }> = {
+  size: {
+    title: "Final size",
+    text: "The size of the finished painting. Choose a DIN format, or <i>Custom size</i> to enter width × height in cm or inches – canvases often come in non-DIN sizes such as 40 × 50 cm or 16 × 20 in. Larger sizes give more and finer regions. Printing is always on A4; larger motifs are split across several pages.",
+  },
+  orientation: {
+    title: "Orientation",
+    text: "<i>Auto</i> follows the picture (a custom size is used exactly as entered). <i>Portrait</i> and <i>Landscape</i> turn the final format accordingly.",
+  },
+  crop: {
+    title: "Crop to fill the format",
+    text: "<b>On:</b> the picture is cropped around its focus so that it fills the format exactly, like a canvas. <b>Off:</b> the whole picture is kept and fitted into the format – the motif gets smaller when the aspect ratios differ.",
+  },
+  colors: {
+    title: "Number of colors",
+    text: "How many paint colors the template uses. It is capped at the number of distinguishable colors in the picture.",
+    left: "fewer colors – a simpler template with fewer, larger regions",
+    right: "more colors – more shades and details, but more regions",
+  },
+  minColorDistance: {
+    title: "Minimum color distance",
+    text: "How different two colors must be to stay separate (ΔE2000: about 2 is barely visible, 10 is clearly different). It decides how many colors the picture offers at most.",
+    left: "subtle nuances stay separate – more, very similar colors are possible",
+    right: "similar tones are merged – fewer, clearly different colors",
+  },
+  focus: {
+    title: "Focus weighting",
+    text: "How much the subject of the picture (see the <i>Focus</i> view) is preferred when colors are chosen.",
+    left: "0 = every part of the picture is treated the same",
+    right: "more shades for the subject, the background is simplified a little more",
+  },
+  detailContrast: {
+    title: "Detail contrast",
+    text: "Small, high-contrast details such as eye highlights, eyelashes, the nose or the mouth are kept even when they are smaller than the minimum size – down to a tenth of the minimum area.",
+    left: "more details are kept, even faint ones – more tiny regions",
+    right: "only very strong details are kept – a cleaner template",
+  },
+  minArea: {
+    title: "Minimum area",
+    text: "The smallest regular region in mm². Smaller regions are merged into their neighbors. It mainly affects the background, because high-contrast details are protected. Below about 5 mm² it changes little, because smoothing already removes the tiniest regions.",
+    left: "smaller regions are allowed – more detail, more tiny regions to paint",
+    right: "small regions are merged – fewer, larger regions that are easier to paint",
+  },
+  minWidth: {
+    title: "Minimum width",
+    text: "The narrowest regular region in mm. Narrower strips are merged into their neighbors (high-contrast details excepted).",
+    left: "thin strips are allowed – finer lines, but harder to paint",
+    right: "only wide regions – comfortable for thicker brushes",
+  },
+  printerMargin: {
+    title: "Printer margin",
+    text: "The border your printer cannot print on. It is left blank on every page, and the template parts are centered on the sheet.",
+    left: "less blank border – more of each sheet is used",
+    right: "more blank border – choose this if your printer cuts off the edges",
+  },
+};
 const PREVIEW_PX = 1800;
 const MAX_INPUT_PX = 4000;
 
@@ -43,12 +100,13 @@ let running = false;
 function setupControls(): void {
   const select = $<HTMLSelectElement>("format");
   for (const f of Object.keys(DIN_FORMATS)) select.add(new Option(f, f));
-  select.add(new Option("Custom size", CUSTOM));
   select.value = settings.format;
-  select.onchange = () => {
-    $("customRow").hidden = select.value !== CUSTOM;
+  select.onchange = changed;
+  segmented("sizeMode", (v) => {
+    $("dinRow").hidden = v !== "din";
+    $("customRow").hidden = v !== "custom";
     changed();
-  };
+  });
   for (const id of ["customW", "customH"]) $<HTMLInputElement>(id).oninput = changed;
   segmented("unit", (v, prev) => {
     const f = v === "in" ? 1 / 2.54 : 2.54;
@@ -73,12 +131,12 @@ function setupControls(): void {
   for (const group of SLIDERS) {
     const sec = document.createElement("section");
     sec.innerHTML = `<h2>${group.title}</h2>`;
-    for (const [key, label, min, max, step, fmt, hint] of group.items) {
+    for (const [key, label, min, max, step, fmt] of group.items) {
       const div = document.createElement("div");
       div.className = "slider";
-      div.innerHTML = `<div class="head"><span>${label}</span><span id="${key}-val"></span></div>
-        <input type="range" id="${key}" min="${min}" max="${max}" step="${step}" value="${settings[key]}">
-        <p class="hint">${hint}</p>`;
+      div.dataset.tip = key;
+      div.innerHTML = `<div class="head"><span>${label} <span class="i">i</span></span><span id="${key}-val"></span></div>
+        <input type="range" id="${key}" min="${min}" max="${max}" step="${step}" value="${settings[key]}">`;
       sec.appendChild(div);
       const input = div.querySelector("input")!;
       const val = div.querySelector(`#${key}-val`)!;
@@ -90,7 +148,7 @@ function setupControls(): void {
   $("reset").onclick = () => {
     Object.assign(settings, DEFAULT_SETTINGS);
     select.value = settings.format;
-    $("customRow").hidden = true;
+    clickSeg("sizeMode", "din");
     clickSeg("orientation", "auto");
     $<HTMLInputElement>("crop").checked = true;
     for (const g of SLIDERS) for (const [key, , , , , fmt] of g.items) {
@@ -100,6 +158,30 @@ function setupControls(): void {
     changed();
   };
   $("save").onclick = savePdf;
+}
+
+/** Shows the explanation of the hovered setting next to the sidebar. */
+function setupTooltips(): void {
+  const tip = $("tooltip");
+  const show = (el: HTMLElement) => {
+    const t = TIPS[el.dataset.tip!];
+    if (!t) return;
+    tip.innerHTML = `<b>${t.title}</b><p>${t.text}</p>` + (t.left ? `<div class="dir">
+      <span>◀ Left / lower</span><span>${t.left}</span><span>Right / higher ▶</span><span>${t.right}</span></div>` : "");
+    tip.hidden = false;
+    const r = el.getBoundingClientRect();
+    const sidebar = document.querySelector(".sidebar")!.getBoundingClientRect();
+    const wide = window.innerWidth > 800;
+    const left = wide ? sidebar.right + 10 : Math.max(8, r.left);
+    const top = wide ? r.top : r.bottom + 6;
+    tip.style.left = `${left}px`;
+    tip.style.top = `${Math.max(8, Math.min(top, window.innerHeight - tip.offsetHeight - 8))}px`;
+  };
+  document.querySelectorAll<HTMLElement>("[data-tip]").forEach((el) => {
+    el.addEventListener("mouseenter", () => show(el));
+    el.addEventListener("mouseleave", () => (tip.hidden = true));
+  });
+  document.querySelector(".sidebar")!.addEventListener("scroll", () => (tip.hidden = true));
 }
 
 function segmented(id: string, onChange: (value: string, previous: string) => void): void {
@@ -121,12 +203,12 @@ function segValue(id: string): string {
 
 /** Reads all controls into `settings`; returns false if the custom size is invalid. */
 function readSettings(): boolean {
-  const format = $<HTMLSelectElement>("format").value;
+  const custom = segValue("sizeMode") === "custom";
   settings.orientation = segValue("orientation") as Settings["orientation"];
   settings.crop = $<HTMLInputElement>("crop").checked;
   for (const g of SLIDERS) for (const [key] of g.items) settings[key] = parseFloat($<HTMLInputElement>(key).value);
   const wEl = $<HTMLInputElement>("customW"), hEl = $<HTMLInputElement>("customH");
-  if (format === CUSTOM) {
+  if (custom) {
     const text = `${wEl.value}x${hEl.value}${segValue("unit")}`;
     try {
       parseSize(text);
@@ -137,7 +219,7 @@ function readSettings(): boolean {
       return false;
     }
   } else {
-    settings.format = format;
+    settings.format = $<HTMLSelectElement>("format").value;
     settings.size = "";
   }
   return true;
@@ -379,6 +461,7 @@ async function savePdf(): Promise<void> {
 
 // ------------------------------------------------------------------ start
 setupControls();
+setupTooltips();
 setupDrop();
 new ResizeObserver(draw).observe($("stage"));
 setViews("Original");

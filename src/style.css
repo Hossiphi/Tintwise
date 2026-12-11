@@ -105,6 +105,25 @@ input.invalid { border-color: #d8473b; }
 .hint { margin: 2px 0 8px; font-size: 12px; color: var(--muted); line-height: 1.35; }
 .hint a { color: var(--accent); }
 .info { font-size: 13px; color: var(--muted); }
+.label { font-size: 14px; margin: 10px 0 0; }
+.i {
+  display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; margin-left: 4px;
+  border-radius: 50%; border: 1px solid var(--muted); color: var(--muted); font-size: 10px; font-weight: 700;
+  font-style: italic; font-family: Georgia, serif; vertical-align: 1px; cursor: help;
+}
+[data-tip] { cursor: help; }
+[data-tip] button, [data-tip] input, [data-tip] select { cursor: pointer; }
+
+/* explanation shown on mouse-over */
+.tooltip {
+  position: fixed; z-index: 10; max-width: 330px; padding: 12px 14px; border-radius: 12px;
+  background: var(--card); color: var(--text); border: 1px solid var(--border);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2); font-size: 13px; line-height: 1.45; pointer-events: none;
+}
+.tooltip b { display: block; margin-bottom: 4px; font-size: 14px; }
+.tooltip p { margin: 0 0 6px; }
+.tooltip .dir { display: grid; grid-template-columns: auto 1fr; gap: 4px 8px; margin-top: 8px; }
+.tooltip .dir span:nth-child(odd) { font-weight: 700; color: var(--accent); white-space: nowrap; }
 
 .slider { margin: 10px 0 4px; }
 .slider .head { display: flex; justify-content: space-between; font-size: 14px; }
@@ -121,7 +140,9 @@ input.invalid { border-color: #d8473b; }
 
 /* ---------- main area ---------- */
 main { flex: 1; display: flex; flex-direction: column; min-width: 0; padding: 14px 16px 10px; gap: 10px; }
-.topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.topbar { display: flex; align-items: center; gap: 12px; }
+.topbar .grow { flex: 1; text-align: right; }
+.seg.theme { margin: 0; flex: none; }
 .tabs { margin: 0; flex: none; }
 .stage { position: relative; flex: 1; background: var(--stage); border-radius: 12px; overflow: hidden; }
 #view { position: absolute; inset: 0; width: 100%; height: 100%; }
