@@ -6,6 +6,7 @@ import { labelRadiusPx, PT_PER_MM } from "./pipeline/numbers";
 export const LINE_COLOR = "#7f7f7f";        // light enough to disappear under paint
 export const COLORING_LINE_COLOR = "#4d4d4d"; // coloring pages: darker lines
 export const NUMBER_COLOR = "#5a5a5a";
+export const DRAWN_LINE_COLOR = "#000000";  // reused outlines in the colored template
 
 const css = (c: [number, number, number]) =>
   `rgb(${Math.round(c[0] * 255)}, ${Math.round(c[1] * 255)}, ${Math.round(c[2] * 255)})`;
@@ -34,6 +35,13 @@ export function drawPainted(ctx: CanvasRenderingContext2D, res: Result, scale: n
     const path = new Path2D();
     for (const loop of o.loops) path.addPath(loopPath(loop, scale));
     ctx.fillStyle = css(res.paletteRgb[o.color]);
+    ctx.fill(path, "evenodd");
+  }
+  // reused outlines of the picture in black, with their original shape
+  if (res.lineShapes.length) {
+    const path = new Path2D();
+    for (const loop of res.lineShapes) path.addPath(loopPath(loop, scale));
+    ctx.fillStyle = DRAWN_LINE_COLOR;
     ctx.fill(path, "evenodd");
   }
 }

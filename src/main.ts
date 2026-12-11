@@ -39,7 +39,7 @@ const TIPS: Record<string, { title: string; text: string; left?: string; right?:
   },
   outlines: {
     title: "Reuse drawn outlines",
-    text: "If the picture already has drawn outlines (comics, cartoons, line art), Tintwise detects them and uses them as the template lines: the regions meet in the middle of each line instead of every line becoming a narrow region of its own, and strokes inside a region (strands of hair, folds) are kept as lines. All lines are drawn with the chosen line width. Switch it off for photos or if thin dark details are wrongly treated as lines.",
+    text: "If the picture already has drawn outlines (comics, cartoons, line art), Tintwise detects them and uses them as the template lines: the regions meet in the middle of each line instead of every line becoming a narrow region of its own, and strokes inside a region (strands of hair, folds) are kept as lines. All lines are drawn with the chosen line width. In the colored template the drawn lines are shown in black. Default: off with numbers, on without numbers. Switch it off for photos or if thin dark details are wrongly treated as lines.",
   },
   lineWidth: {
     title: "Line width",
@@ -158,6 +158,7 @@ function setupControls(): void {
     // suitable defaults for the template type (can be changed afterwards)
     const d = v === "numbers" ? MODE_DEFAULTS.numbers : MODE_DEFAULTS.coloring;
     setSlider("colors", d.colors); setSlider("lineWidth", d.lineWidth); setSlider("smoothing", d.smoothing);
+    $<HTMLInputElement>("detectOutlines").checked = d.detectOutlines;
     readSettings();
     refreshTemplate();
     changed();
@@ -200,7 +201,7 @@ function setupControls(): void {
     clickSeg("sizeMode", "din");
     clickSeg("orientation", "auto");
     $<HTMLInputElement>("crop").checked = false;
-    $<HTMLInputElement>("detectOutlines").checked = true;
+    $<HTMLInputElement>("detectOutlines").checked = DEFAULT_SETTINGS.detectOutlines;
     for (const g of SLIDERS) for (const [key, , , , , fmt] of g.items) {
       $<HTMLInputElement>(key).value = String(settings[key]);
       $(`${key}-val`).textContent = fmt(settings[key]);

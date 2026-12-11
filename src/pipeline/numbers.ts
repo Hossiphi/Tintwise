@@ -2,7 +2,7 @@
 // are too small get their number next to them with a leader line.
 
 import type { NumberLabel } from "./types";
-import { connectedRegions, innerDistance } from "./regions";
+import { connectedRegions, innerDistance, type Regions } from "./regions";
 
 export const PT_PER_MM = 72 / 25.4;
 
@@ -16,9 +16,33 @@ export function labelRadiusPx(fsPt: number, digits: number, ppm: number): number
   return 0.5 * Math.hypot(0.64 * digits * emMm, 0.73 * emMm) * ppm;
 }
 
+/** Shapes cut off by drawn lines that are too small for a number of their own are merged back
+ *  into the largest shape of the same color region. */
+function mergeTinyCells(R: Regions, R0: Regions, w: number, minArea: number): void {
+  const parent = new Int32Array(R.n + 1);
+  for (let p = 0; p < R.reg.length; p++) parent[R.reg[p]] = R0.reg[p];
+  const largest = new Int32Array(R0.n + 1);
+  for (let r = 1; r <= R.n; r++) {
+    const P = parent[r];
+    if (!largest[P] || R.area[r] > R.area[largest[P]]) largest[P] = r;
+  }
+  const target = new Int32Array(R.n + 1);
+  for (let r = 1; r <= R.n; r++) {
+    const t = largest[parent[r]];
+    if (t === r || R.area[r] >= minArea) continue;
+    target[r] = t;
+    R.area[t] += R.area[r]; R.area[r] = 0;
+    R.box[4 * t] = Math.min(R.box[4 * t], R.box[4 * r]); R.box[4 * t + 1] = Math.min(R.box[4 * t + 1], R.box[4 * r + 1]);
+    R.box[4 * t + 2] = Math.max(R.box[4 * t + 2], R.box[4 * r + 2]); R.box[4 * t + 3] = Math.max(R.box[4 * t + 3], R.box[4 * r + 3]);
+  }
+  for (let p = 0; p < R.reg.length; p++) if (target[R.reg[p]]) R.reg[p] = target[R.reg[p]];
+  void w;
+}
+
 export function placeNumbers(L: Int32Array, w: number, h: number, ppm: number, minPt: number, maxPt: number,
-  blocked?: Uint8Array, leaderPt = 4.5, spacingMm = 45, maxPerRegion = 6): { numbers: NumberLabel[]; nRegions: number } {
-  const R = connectedRegions(L, w, h);
+  blocked?: Uint8Array, barrier?: Uint8Array, leaderPt = 4.5, spacingMm = 45, maxPerRegion = 6): { numbers: NumberLabel[]; nRegions: number } {
+  const R = connectedRegions(L, w, h, barrier);
+  if (barrier) mergeTinyCells(R, connectedRegions(L, w, h), w, (2 * ppm) ** 2);
   const dist = innerDistance(L, w, h, blocked); // numbers keep clear of reused outlines
   const spacingPx = spacingMm * ppm;
   const occupied = new Uint8Array(w * h);
@@ -35,6 +59,7 @@ export function placeNumbers(L: Int32Array, w: number, h: number, ppm: number, m
   };
 
   for (let r = 1; r <= R.n; r++) {
+    if (!R.area[r]) continue;
     const x0 = R.box[4 * r], y0 = R.box[4 * r + 1], x1 = R.box[4 * r + 2], y1 = R.box[4 * r + 3];
     const cw = x1 - x0, ch = y1 - y0;
     const d = new Float32Array(cw * ch);

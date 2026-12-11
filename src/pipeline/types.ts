@@ -24,14 +24,14 @@ export interface Settings {
 export const DEFAULT_SETTINGS: Settings = {
   format: "A4", size: "", colors: 20, orientation: "auto", focus: 1.5, minColorDistance: 5,
   detailContrast: 12, minArea: 5, minWidth: 1.6, printerMargin: 5, crop: false, cropCenter: null,
-  smoothing: 1, numbers: true, lineWidth: 0.12, detectOutlines: true,
+  smoothing: 1, numbers: true, lineWidth: 0.12, detectOutlines: false,
 };
 
 /** Defaults that change with the template type: a coloring page gets thicker, clearly smoother
  *  lines and fewer colors. */
 export const MODE_DEFAULTS = {
-  numbers: { colors: 20, lineWidth: 0.12, smoothing: 1 },
-  coloring: { colors: 10, lineWidth: 0.45, smoothing: 2.5 },
+  numbers: { colors: 20, lineWidth: 0.12, smoothing: 1, detectOutlines: false },
+  coloring: { colors: 10, lineWidth: 0.45, smoothing: 2.5, detectOutlines: true },
 };
 
 /** How the template is drawn (can change without recomputing). */
@@ -75,6 +75,7 @@ export interface Result {
   outlines: ColorOutline[];
   outlinesUsed: boolean;                     // outlines of the picture were detected and reused
   lineStrokes: Float32Array[];               // their center lines inside regions (open polylines)
+  lineShapes: Float32Array[];                // their original shapes (closed loops, even-odd) for the colored template
   note: string;
   duration: number;
 }

@@ -107,13 +107,15 @@ with the defaults (motif A4, 20 colors) and change one setting at a time.
 **With / without numbers.** *With numbers* gives a classic paint-by-numbers template.
 *Without numbers* gives a coloring page: no numbers and darker lines. Switching sets suitable
 defaults – without numbers the lines get thicker and clearly smoother, and only 10 colors are
-used. You can still change everything afterwards.
+used; drawn outlines of the picture are reused. You can still change everything afterwards.
 
 **Reuse drawn outlines.** If the picture already has drawn outlines (comics, cartoons, line art),
 Tintwise detects them and uses them as the template lines: the regions meet in the middle of each
 line instead of every line becoming a narrow region with a number of its own, and strokes inside a
-region (strands of hair, folds) are kept as lines. All lines are drawn with the chosen *Line
-width*. Photos and flat
+region (strands of hair, folds) are kept as lines that run up to the region borders, so every
+shape is closed (enclosed shapes of the same color get their own number). All lines are drawn
+with the chosen *Line width*; in the *Colored Template* the drawn lines appear in black. Default:
+off for templates with numbers, on for coloring pages. Photos and flat
 illustrations without outlines are left unchanged. Switch it off if thin dark details are wrongly
 treated as lines.
 

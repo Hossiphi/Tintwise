@@ -255,40 +255,127 @@ function simplifyOpen(pts: Float32Array, eps: number): Float32Array {
 }
 
 /** Center lines of the drawn outlines that do not already coincide with a region border
- *  (e.g. strands of hair or folds inside one color). They are drawn like the other lines. */
-export function innerStrokes(mask: Uint8Array, L: Int32Array, w: number, h: number, ppm: number, smoothing: number): Float32Array[] {
+ *  (e.g. strands of hair or folds inside one color). They are drawn like the other lines and run
+ *  up to the region border they meet, so every shape they enclose is closed. `barrier` marks
+ *  their pixels (used to give enclosed same-color shapes their own number). */
+export function innerStrokes(mask: Uint8Array, L: Int32Array, w: number, h: number, ppm: number,
+  smoothing: number): { strokes: Float32Array[]; barrier: Uint8Array } {
   const n = w * h;
   const border = new Uint8Array(n);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const p = y * w + x;
     if ((x + 1 < w && L[p] !== L[p + 1]) || (y + 1 < h && L[p] !== L[p + w])) border[p] = 1;
   }
-  const { dist2 } = edt(border, w, h);
+  const { dist2, nearest } = edt(border, w, h);
   // bridge small gaps in thin, tapering strokes before reducing them to center lines
   let closed = mask;
   for (let i = 0; i < Math.max(1, Math.round(0.4 * ppm)); i++) closed = dilate(closed, w, h);
   const skel = thin(closed, w, h);
-  const r = Math.max(2, 0.6 * ppm);
-  for (let p = 0; p < n; p++) if (skel[p] && dist2[p] <= r * r) skel[p] = 0;
-  const passes = Math.round(2 + 2 * smoothing);
-  const minLen = Math.max(6, 3 * ppm); // shorter pieces are mostly fragments of tapering shading
-  const out: Float32Array[] = [];
-  for (const line of traceSkeleton(skel, w, h)) {
-    let pts = Float32Array.from(line);
-    const m = pts.length / 2;
-    let len = 0;
-    for (let i = 1; i < m; i++) len += Math.hypot(pts[2 * i] - pts[2 * i - 2], pts[2 * i + 1] - pts[2 * i - 1]);
-    if (len < minLen) continue;
-    // moving-average smoothing, endpoints fixed
-    for (let k = 0; k < passes; k++) {
-      const q = pts.slice();
-      for (let i = 1; i < m - 1; i++) {
-        q[2 * i] = (pts[2 * i - 2] + 2 * pts[2 * i] + pts[2 * i + 2]) / 4;
-        q[2 * i + 1] = (pts[2 * i - 1] + 2 * pts[2 * i + 1] + pts[2 * i + 3]) / 4;
-      }
-      pts = q;
+  const deg = (p: number) => {
+    let d = 0;
+    const x = p % w, y = (p - x) / w;
+    for (const [dx, dy] of N8) {
+      const xx = x + dx, yy = y + dy;
+      if (xx >= 0 && yy >= 0 && xx < w && yy < h && skel[yy * w + xx]) d++;
     }
-    out.push(simplifyOpen(pts, 0.15));
+    return d;
+  };
+  const r = Math.max(2, 0.6 * ppm);
+  const passes = Math.round(2 + 2 * smoothing);
+  const minLen = Math.max(6, 3 * ppm); // shorter dangling pieces are mostly fragments of shading
+  const strokes: Float32Array[] = [];
+  const barrier = new Uint8Array(n);
+  const pix = (pts: number[], i: number) => Math.floor(pts[2 * i + 1]) * w + Math.floor(pts[2 * i]);
+
+  // end a piece exactly on the region border, slightly overshooting so no gap remains
+  const toBorder = (x: number, y: number): number[] => {
+    const p = Math.floor(y) * w + Math.floor(x);
+    const q = nearest[p];
+    if (q < 0 || dist2[p] > (r + 1.5) ** 2) return []; // only close the gap to a nearby border
+    const bx = q % w + 0.5, by = Math.floor(q / w) + 0.5;
+    const dx = bx - x, dy = by - y, len = Math.hypot(dx, dy) || 1;
+    return [bx, by, bx + dx / len, by + dy / len];
+  };
+  const pieces: { pts: number[]; jStart: number; jEnd: number; startFree: boolean; endFree: boolean; len: number }[] = [];
+  for (const line of traceSkeleton(skel, w, h)) {
+    const m = line.length / 2;
+    const cov = Array.from({ length: m }, (_, i) => dist2[pix(line, i)] <= r * r);
+    // a stroke that only crosses a border (or a sliver region) stays one continuous line;
+    // only longer stretches that run along a border are left to the border line
+    const gap = Math.ceil(2 * r + 3);
+    for (let i = 1; i < m; i++) {
+      if (!cov[i] || cov[i - 1]) continue;
+      let j = i;
+      while (j < m && cov[j]) j++;
+      if (j < m && j - i <= gap) for (let t = i; t < j; t++) cov[t] = false;
+      i = j;
+    }
+    for (let a = 0; a < m; a++) {
+      if (cov[a]) continue;
+      let b = a;
+      while (b + 1 < m && !cov[b + 1]) b++;
+      // run a..b lies inside a region; extend both ends along the line up to the border
+      let s0 = a, s1 = b;
+      while (s0 > 0 && cov[s0 - 1] && dist2[pix(line, s0)] > 1) s0--;
+      while (s1 < m - 1 && cov[s1 + 1] && dist2[pix(line, s1)] > 1) s1++;
+      let pts: number[] = [];
+      for (let i = s0; i <= s1; i++) pts.push(line[2 * i], line[2 * i + 1]);
+      const p0 = pix(line, s0), p1 = pix(line, s1);
+      const startOpen = s0 === 0 && !cov[0], endOpen = s1 === m - 1 && !cov[m - 1];
+      if (!startOpen) { const t = toBorder(pts[0], pts[1]); pts = [t[2], t[3], t[0], t[1], ...pts].slice(t.length ? 0 : 4); }
+      if (!endOpen) pts.push(...toBorder(pts[pts.length - 2], pts[pts.length - 1]));
+      const startFree = startOpen && deg(p0) <= 1, endFree = endOpen && deg(p1) <= 1;
+      let len = 0;
+      for (let i = 2; i < pts.length; i += 2) len += Math.hypot(pts[i] - pts[i - 2], pts[i + 1] - pts[i - 1]);
+      a = b;
+      if (pts.length < 4) continue;
+      pieces.push({ pts, jStart: startOpen && !startFree ? p0 : -1, jEnd: endOpen && !endFree ? p1 : -1, startFree, endFree, len });
+    }
   }
-  return out;
+  // a piece ending at a junction whose other branches all lie on region borders (and are
+  // therefore not drawn separately) is connected to the border as well
+  const ends = new Map<number, number>();
+  for (const pc of pieces) for (const j of [pc.jStart, pc.jEnd]) if (j >= 0) ends.set(j, (ends.get(j) ?? 0) + 1);
+  const othersAt = (j: number) => {
+    let c = -1; // the piece itself
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) c += ends.get(j + dy * w + dx) ?? 0;
+    return c;
+  };
+  for (const pc of pieces) {
+    if (pc.jStart >= 0 && othersAt(pc.jStart) <= 0) {
+      const t = toBorder(pc.pts[0], pc.pts[1]);
+      if (t.length) pc.pts.unshift(t[2], t[3], t[0], t[1]); else pc.startFree = true; // junction of thinning debris
+    }
+    if (pc.jEnd >= 0 && othersAt(pc.jEnd) <= 0) {
+      const t = toBorder(pc.pts[pc.pts.length - 2], pc.pts[pc.pts.length - 1]);
+      if (t.length) pc.pts.push(...t); else pc.endFree = true;
+    }
+  }
+  for (const pc of pieces) {
+    // dangling pieces need a minimum length, isolated ones (both ends free) twice that
+    if (((pc.startFree || pc.endFree) && pc.len < minLen) || (pc.startFree && pc.endFree && pc.len < 2 * minLen)) continue;
+    let p: Float32Array = Float32Array.from(pc.pts);
+    const k = p.length / 2;
+    // moving-average smoothing, endpoints fixed
+    for (let it = 0; it < passes; it++) {
+      const q = p.slice();
+      for (let i = 1; i < k - 1; i++) {
+        q[2 * i] = (p[2 * i - 2] + 2 * p[2 * i] + p[2 * i + 2]) / 4;
+        q[2 * i + 1] = (p[2 * i - 1] + 2 * p[2 * i + 1] + p[2 * i + 3]) / 4;
+      }
+      p = q;
+    }
+    p = simplifyOpen(p, 0.15);
+    strokes.push(p);
+    // rasterize the stroke as a barrier (8-connected, blocks 4-connected flood fills)
+    for (let i = 1; i < p.length / 2; i++) {
+      const x0 = p[2 * i - 2], y0 = p[2 * i - 1], x1 = p[2 * i], y1 = p[2 * i + 1];
+      const steps = Math.ceil(2 * Math.hypot(x1 - x0, y1 - y0)) + 1;
+      for (let t = 0; t <= steps; t++) {
+        const x = Math.floor(x0 + ((x1 - x0) * t) / steps), y = Math.floor(y0 + ((y1 - y0) * t) / steps);
+        if (x >= 0 && y >= 0 && x < w && y < h) barrier[y * w + x] = 1;
+      }
+    }
+  }
+  return { strokes, barrier };
 }

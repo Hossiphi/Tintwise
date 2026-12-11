@@ -17,14 +17,17 @@ export interface Regions {
 }
 
 /** 4-connected regions of equal label. */
-export function connectedRegions(L: Int32Array, w: number, h: number): Regions {
+export function connectedRegions(L: Int32Array, w: number, h: number, barrier?: Uint8Array): Regions {
   const N = w * h;
   const reg = new Int32Array(N);
   const stack = new Int32Array(N);
   const colors: number[] = [0], areas: number[] = [0], boxes: number[] = [0, 0, 0, 0];
   let n = 0;
+  // with a barrier (lines drawn inside a color), regions do not grow across barrier pixels;
+  // the barrier pixels themselves join a neighboring region of the same color afterwards
+  const free = (q: number) => !barrier || !barrier[q];
   for (let p = 0; p < N; p++) {
-    if (reg[p]) continue;
+    if (reg[p] || !free(p)) continue;
     n++;
     const c = L[p];
     let top = 0, area = 0, x0 = w, y0 = h, x1 = 0, y1 = 0;
@@ -34,12 +37,38 @@ export function connectedRegions(L: Int32Array, w: number, h: number): Regions {
       const x = q % w, y = (q - x) / w;
       area++;
       if (x < x0) x0 = x; if (x >= x1) x1 = x + 1; if (y < y0) y0 = y; if (y >= y1) y1 = y + 1;
-      if (x > 0 && !reg[q - 1] && L[q - 1] === c) { reg[q - 1] = n; stack[top++] = q - 1; }
-      if (x < w - 1 && !reg[q + 1] && L[q + 1] === c) { reg[q + 1] = n; stack[top++] = q + 1; }
-      if (y > 0 && !reg[q - w] && L[q - w] === c) { reg[q - w] = n; stack[top++] = q - w; }
-      if (y < h - 1 && !reg[q + w] && L[q + w] === c) { reg[q + w] = n; stack[top++] = q + w; }
+      if (x > 0 && !reg[q - 1] && L[q - 1] === c && free(q - 1)) { reg[q - 1] = n; stack[top++] = q - 1; }
+      if (x < w - 1 && !reg[q + 1] && L[q + 1] === c && free(q + 1)) { reg[q + 1] = n; stack[top++] = q + 1; }
+      if (y > 0 && !reg[q - w] && L[q - w] === c && free(q - w)) { reg[q - w] = n; stack[top++] = q - w; }
+      if (y < h - 1 && !reg[q + w] && L[q + w] === c && free(q + w)) { reg[q + w] = n; stack[top++] = q + w; }
     }
     colors.push(c); areas.push(area); boxes.push(x0, y0, x1, y1);
+  }
+  if (barrier) {
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (let q = 0; q < N; q++) {
+        if (reg[q]) continue;
+        const x = q % w, y = (q - x) / w;
+        const nb = [x > 0 ? q - 1 : -1, x < w - 1 ? q + 1 : -1, y > 0 ? q - w : -1, y < h - 1 ? q + w : -1];
+        for (const r of nb) {
+          if (r < 0 || !reg[r] || L[r] !== L[q]) continue;
+          const id = reg[r];
+          reg[q] = id; areas[id]++; changed = true;
+          if (x < boxes[4 * id]) boxes[4 * id] = x; if (x >= boxes[4 * id + 2]) boxes[4 * id + 2] = x + 1;
+          if (y < boxes[4 * id + 1]) boxes[4 * id + 1] = y; if (y >= boxes[4 * id + 3]) boxes[4 * id + 3] = y + 1;
+          break;
+        }
+      }
+    }
+    // barrier pixels without a same-colored neighbor form their own (tiny) regions
+    for (let q = 0; q < N; q++) {
+      if (reg[q]) continue;
+      n++; reg[q] = n;
+      const x = q % w, y = (q - x) / w;
+      colors.push(L[q]); areas.push(1); boxes.push(x, y, x + 1, y + 1);
+    }
   }
   return { reg, n, colorOf: Int32Array.from(colors), area: Int32Array.from(areas), box: Int32Array.from(boxes) };
 }
