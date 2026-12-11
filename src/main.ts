@@ -2,7 +2,7 @@
 
 import "./style.css";
 import {
-  DEFAULT_SETTINGS, MODE_DEFAULTS, type Result, type RGBImage, type Settings, type TemplateStyle, type WorkerResponse,
+  DEFAULT_SETTINGS, MODE_DEFAULTS, MODE_KEYS, type ModeValues, type Result, type RGBImage, type Settings, type TemplateStyle, type WorkerResponse,
 } from "./pipeline/types";
 import { boxAround, cropSize, DIN_FORMATS, fileLabel, finalFormat, motifSizeFor, parseSize, tilePlan } from "./pipeline/layout";
 import { BASE_PAINTS, kmMix, recipeDisplay } from "./pipeline/mixing";
@@ -10,10 +10,10 @@ import { labToRgb } from "./pipeline/color";
 import { focusCanvas, renderToCanvas } from "./render";
 
 type Key = "colors" | "minColorDistance" | "focus" | "detailContrast" | "minArea" | "minWidth" | "printerMargin"
-  | "lineWidth" | "smoothing";
+  | "lineWidth" | "smoothing" | "maxRegions";
 const SLIDERS: { title: string; host?: string; items: [Key, string, number, number, number, (v: number) => string][] }[] = [
   { title: "Lines", host: "lineSliders", items: [
-    ["lineWidth", "Line width", 0.05, 1, 0.05, (v) => `${v.toFixed(2)} mm`],
+    ["lineWidth", "Line width", 0.05, 2, 0.05, (v) => `${v.toFixed(2)} mm`],
     ["smoothing", "Line smoothing", 0.3, 4, 0.1, (v) => v.toFixed(1)],
   ] },
   { title: "Colors", items: [
@@ -25,6 +25,7 @@ const SLIDERS: { title: string; host?: string; items: [Key, string, number, numb
     ["detailContrast", "Detail contrast", 5, 40, 1, (v) => `${v.toFixed(0)} ΔE`],
     ["minArea", "Minimum area", 1, 30, 0.5, (v) => `${v.toFixed(1)} mm²`],
     ["minWidth", "Minimum width", 0.5, 5, 0.1, (v) => `${v.toFixed(1)} mm`],
+    ["maxRegions", "Maximum regions", 10, 300, 5, (v) => v.toFixed(0)],
   ] },
   { title: "Printing", items: [
     ["printerMargin", "Printer margin", 0, 15, 0.5, (v) => `${v.toFixed(1)} mm`],
@@ -34,16 +35,26 @@ const SLIDERS: { title: string; host?: string; items: [Key, string, number, numb
 /** Explanations shown on mouse-over (same wording as in the README). */
 const TIPS: Record<string, { title: string; text: string; left?: string; right?: string }> = {
   numbers: {
-    title: "With / without numbers",
-    text: "<b>With numbers:</b> a classic paint-by-numbers template. <b>Without numbers:</b> a coloring page – no numbers, darker lines. Switching sets suitable defaults: without numbers the lines get thicker and clearly smoother and only 10 colors are used (you can still change everything).",
+    title: "Paint by numbers / Coloring page",
+    text: "<b>Paint by numbers:</b> a classic template with numbered regions and light gray lines that disappear under the paint. <b>Coloring page:</b> a page for children like from a coloring book – no numbers, heavy black lines, closed shapes; dark parts of drawn line art (pupils, a visor) stay black areas. Each tab keeps its own settings.",
   },
   outlines: {
     title: "Reuse drawn outlines",
-    text: "If the picture already has drawn outlines (comics, cartoons, line art), Tintwise detects them and uses them as the template lines: the regions meet in the middle of each line instead of every line becoming a narrow region of its own, and strokes inside a region (strands of hair, folds) are kept as lines. All lines are drawn with the chosen line width. In the colored template the drawn lines are shown in black. Default: off with numbers, on without numbers. Switch it off for photos or if thin dark details are wrongly treated as lines.",
+    text: "If the picture already has drawn outlines (comics, cartoons, line art), Tintwise detects them and uses them as the template lines. <b>Paint by numbers:</b> the regions meet in the middle of each line instead of every line becoming a narrow region of its own; in the colored template the drawn lines are shown in black. <b>Coloring page:</b> the lines come first – everything connected to them in the color of the lines (complete strokes, pupils, a visor) is printed in black in its original shape, small gaps are closed and every shape between the lines gets its main color; shading without a line of its own disappears. Default: off for paint by numbers, on for coloring pages. Photos and pictures without outlines are not affected.",
+  },
+  colorEdges: {
+    title: "Keep strong color edges",
+    text: "Coloring page from drawn outlines: areas of a clearly different color inside a shape (e.g. rosy cheeks, a patch in the fur or a heart without a line of its own) keep their own line; how different is set by <i>Detail contrast</i>. On by default. Off: every shape between the drawn lines is one color – the simplest page.",
+  },
+  maxRegions: {
+    title: "Maximum regions",
+    text: "Coloring page from a picture without drawn outlines: the template is simplified until it has at most this many regions – the smallest regions are merged into their neighbors. Not used when drawn outlines are reused (their shapes are kept).",
+    left: "fewer, larger regions – good for small children",
+    right: "more regions and details",
   },
   lineWidth: {
     title: "Line width",
-    text: "The width of the outlines in the PDF and the preview. Changes are shown immediately, without recomputing.",
+    text: "The width of the outlines in the PDF and the preview (coloring pages also show them in the colored template). Changes are shown immediately, without recomputing.",
     left: "thinner lines – they disappear under the paint, fine details stay visible",
     right: "thicker lines – a bolder look, good for coloring pages and children",
   },
@@ -85,7 +96,7 @@ const TIPS: Record<string, { title: string; text: string; left?: string; right?:
   },
   detailContrast: {
     title: "Detail contrast",
-    text: "Small, high-contrast details such as eye highlights, eyelashes, the nose or the mouth are kept even when they are smaller than the minimum size – down to a tenth of the minimum area.",
+    text: "Small, high-contrast details such as eye highlights, eyelashes, the nose or the mouth are kept even when they are smaller than the minimum size – down to a tenth of the minimum area. On a coloring page with drawn outlines it also decides how different a color must be to keep a line of its own (<i>Keep strong color edges</i>, default 25 ΔE).",
     left: "more details are kept, even faint ones – more tiny regions",
     right: "only very strong details are kept – a cleaner template",
   },
@@ -131,6 +142,13 @@ let viewMap = { ox: 0, oy: 0, s: 1 };                         // image px -> can
 let drag: { sx: number; sy: number; cx: number; cy: number } | null = null;
 
 const style = (): TemplateStyle => ({ numbers: settings.numbers, lineWidth: settings.lineWidth });
+type Mode = "numbers" | "coloring";
+const pickMode = (s: Settings): ModeValues => Object.fromEntries(MODE_KEYS.map((key) => [key, s[key]])) as ModeValues;
+/** Settings that every tab keeps separately. */
+let modeValues: Record<Mode, ModeValues> = { numbers: { ...MODE_DEFAULTS.numbers }, coloring: { ...MODE_DEFAULTS.coloring } };
+/** Recent results, so switching tabs back and forth does not recompute. */
+const cache = new Map<string, Result>();
+const cacheKey = () => JSON.stringify({ ...settings, lineWidth: 0 });
 
 // ------------------------------------------------------------------ controls
 function setupControls(): void {
@@ -154,17 +172,16 @@ function setupControls(): void {
     changed();
   });
   segmented("orientation", () => changed());
-  segmented("numbersMode", (v) => {
-    // suitable defaults for the template type (can be changed afterwards)
-    const d = v === "numbers" ? MODE_DEFAULTS.numbers : MODE_DEFAULTS.coloring;
-    setSlider("colors", d.colors); setSlider("lineWidth", d.lineWidth); setSlider("smoothing", d.smoothing);
-    $<HTMLInputElement>("detectOutlines").checked = d.detectOutlines;
-    readSettings();
+  segmented("numbersMode", (v, prev) => {
+    // every tab keeps its own settings
+    if (prev && prev !== v) { readSettings(); modeValues[prev as Mode] = pickMode(settings); }
+    applyMode(modeValues[v as Mode]);
     refreshTemplate();
     changed();
   });
   $<HTMLInputElement>("crop").onchange = changed;
-  $<HTMLInputElement>("detectOutlines").onchange = changed;
+  $<HTMLInputElement>("detectOutlines").onchange = () => { updateVisibility(); changed(); };
+  $<HTMLInputElement>("colorEdges").onchange = changed;
   segmented("theme", (v) => {
     if (v === "system") delete document.documentElement.dataset.theme;
     else document.documentElement.dataset.theme = v;
@@ -195,17 +212,16 @@ function setupControls(): void {
     if (!group.host) $("sliders").appendChild(sec);
   }
   $("reset").onclick = () => {
+    // resets both tabs; the current tab stays open
+    const mode = segValue("numbersMode") as Mode;
     Object.assign(settings, DEFAULT_SETTINGS);
+    modeValues = { numbers: { ...MODE_DEFAULTS.numbers }, coloring: { ...MODE_DEFAULTS.coloring } };
     select.value = settings.format;
-    clickSeg("numbersMode", "numbers");
     clickSeg("sizeMode", "din");
     clickSeg("orientation", "auto");
     $<HTMLInputElement>("crop").checked = false;
-    $<HTMLInputElement>("detectOutlines").checked = DEFAULT_SETTINGS.detectOutlines;
-    for (const g of SLIDERS) for (const [key, , , , , fmt] of g.items) {
-      $<HTMLInputElement>(key).value = String(settings[key]);
-      $(`${key}-val`).textContent = fmt(settings[key]);
-    }
+    for (const g of SLIDERS) for (const [key] of g.items) setSlider(key, settings[key]);
+    applyMode(modeValues[mode]);
     changed();
   };
   $("save").onclick = savePdf;
@@ -233,6 +249,24 @@ function setupTooltips(): void {
     el.addEventListener("mouseleave", () => (tip.hidden = true));
   });
   document.querySelector(".sidebar")!.addEventListener("scroll", () => (tip.hidden = true));
+}
+
+/** Shows the settings of a tab in the controls. */
+function applyMode(values: ModeValues): void {
+  for (const key of MODE_KEYS) {
+    const v = values[key];
+    if (typeof v === "boolean") $<HTMLInputElement>(key).checked = v;
+    else setSlider(key as Key, v);
+  }
+  readSettings();
+  updateVisibility();
+}
+
+/** Controls that only matter for one template type. */
+function updateVisibility(): void {
+  const coloring = segValue("numbersMode") === "coloring";
+  $("colorEdgesRow").hidden = !coloring || !$<HTMLInputElement>("detectOutlines").checked;
+  $("maxRegions").closest<HTMLElement>(".slider")!.hidden = !coloring;
 }
 
 function setSlider(key: Key, value: number): void {
@@ -265,6 +299,7 @@ function readSettings(): boolean {
   settings.crop = $<HTMLInputElement>("crop").checked;
   settings.numbers = segValue("numbersMode") === "numbers";
   settings.detectOutlines = $<HTMLInputElement>("detectOutlines").checked;
+  settings.colorEdges = $<HTMLInputElement>("colorEdges").checked;
   for (const g of SLIDERS) for (const [key] of g.items) settings[key] = parseFloat($<HTMLInputElement>(key).value);
   const wEl = $<HTMLInputElement>("customW"), hEl = $<HTMLInputElement>("customH");
   if (custom) {
@@ -352,6 +387,7 @@ async function loadFile(file: File): Promise<void> {
   thumb.hidden = false;
   $("dropText").innerHTML = `${escapeHtml(file.name)}<br>${bitmap.width} × ${bitmap.height} px`;
   result = null;
+  cache.clear();
   settings.cropCenter = null;
   autoCenter = null;
   views = { [V.original]: c };
@@ -370,6 +406,10 @@ function start(): void {
   if (!image) return;
   if (!readSettings()) return;
   worker?.terminate(); // an outdated computation is simply stopped
+  worker = null;
+  const key = cacheKey();
+  const cached = cache.get(key);
+  if (cached) { done(cached); return; }
   worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
   running = true;
   $<HTMLButtonElement>("save").disabled = true;
@@ -378,7 +418,11 @@ function start(): void {
   worker.onmessage = (ev: MessageEvent<WorkerResponse>) => {
     const msg = ev.data;
     if (msg.type === "progress") busy(msg.fraction * 0.9, msg.text);
-    else if (msg.type === "done") done(msg.result);
+    else if (msg.type === "done") {
+      cache.set(key, msg.result);
+      if (cache.size > 6) cache.delete(cache.keys().next().value!);
+      done(msg.result);
+    }
     else { idle(); setStatus("Error during computation"); console.error(msg.message); alert(msg.message); }
   };
   worker.postMessage({ type: "process", image: { ...image, data: image.data.slice() }, settings: { ...settings }, name: imageName });
@@ -397,7 +441,7 @@ function done(res: Result): void {
       [V.focus]: focusCanvas(res),
       [V.template]: renderToCanvas(res, "template", PREVIEW_PX, style()),
       [V.palette]: "palette",
-      [V.colored]: renderToCanvas(res, "painted", PREVIEW_PX),
+      [V.colored]: renderToCanvas(res, "painted", PREVIEW_PX, style()),
     };
     buildPaletteView(res);
     idle();
@@ -405,7 +449,10 @@ function done(res: Result): void {
     const n = res.plan.tiles.length;
     $("info").textContent = `${res.paletteRgb.length} colors · ${res.nRegions} regions · ${n} template page${n > 1 ? "s" : ""}`
       + (res.outlinesUsed ? " · outlines reused" : "");
-    const outlineNote = res.outlinesUsed ? "Outlines detected in the picture and reused as template lines. " : "";
+    const outlineNote = !res.outlinesUsed
+      ? (res.settings.numbers ? "" : `Simplified for children (at most ${Math.round(res.settings.maxRegions)} regions). `)
+      : res.settings.numbers ? "Outlines detected in the picture and reused as template lines. "
+        : "Drawn lines detected: the coloring page uses them, every shape between them gets one color. ";
     setStatus(outlineNote + (res.note || `Done in ${res.duration.toFixed(1)} s`));
     $<HTMLButtonElement>("save").disabled = false;
   }, 20);
@@ -551,11 +598,12 @@ function setupCropDrag(): void {
   });
 }
 
-/** Redraws the template preview after a drawing-only change (line width, numbers). */
+/** Redraws the template preview after a drawing-only change (line width). */
 function refreshTemplate(): void {
-  if (!result) return;
+  if (!result || result.settings.numbers !== settings.numbers) return;
   views[V.template] = renderToCanvas(result, "template", PREVIEW_PX, style());
-  if (view === V.template) draw();
+  if (!settings.numbers) views[V.colored] = renderToCanvas(result, "painted", PREVIEW_PX, style());
+  if (view === V.template || view === V.colored) draw();
 }
 
 function buildPaletteView(res: Result): void {
@@ -623,6 +671,7 @@ async function savePdf(): Promise<void> {
 
 // ------------------------------------------------------------------ start
 setupControls();
+updateVisibility();
 setupTooltips();
 setupDrop();
 setupCropDrag();
@@ -636,6 +685,7 @@ if (params.has("test")) {
     tintwiseTest: {
       ready: () => !!result && !running,
       show: (name: string) => setViews(name),
+      png: (name: string) => (views[name] as HTMLCanvasElement).toDataURL("image/png").split(",")[1],
       pdfBase64: async () => {
         const { buildPdf } = await import("./pdf");
         return buildPdf(result!, style()).output("datauristring").split(",")[1];

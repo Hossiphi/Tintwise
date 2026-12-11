@@ -89,6 +89,15 @@ input.invalid { border-color: #d8473b; }
 .seg.small { margin: 0 0 0 auto; }
 .seg.small button { padding: 4px 10px; }
 
+/* template type tabs (each keeps its own settings) */
+.modetabs { display: flex; margin: 0 -18px 16px; padding: 0 18px; border-bottom: 1px solid var(--border); gap: 4px; }
+.modetabs button {
+  flex: 1; border: 1px solid transparent; border-bottom: none; margin-bottom: -1px; padding: 9px 8px;
+  border-radius: 10px 10px 0 0; background: transparent; color: var(--muted); cursor: pointer; font-weight: 600;
+  white-space: nowrap;
+}
+.modetabs button.on { background: var(--card); color: var(--text); border-color: var(--border); box-shadow: inset 0 3px 0 var(--accent); }
+
 .switch { display: flex; align-items: center; gap: 10px; cursor: pointer; margin: 10px 0 4px; }
 .switch input { display: none; }
 .switch .track {

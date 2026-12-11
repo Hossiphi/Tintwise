@@ -18,6 +18,10 @@
           </div>
         </header>
 
+        <div class="modetabs" id="numbersMode" data-tip="numbers">
+          <button data-v="numbers" class="on">Paint by numbers</button><button data-v="coloring">Coloring page</button>
+        </div>
+
         <label class="dropzone" id="dropzone">
           <input type="file" id="file" accept="image/*" hidden />
           <img id="thumb" alt="" hidden />
@@ -27,13 +31,15 @@
 
         <section>
           <h2>Template</h2>
-          <div class="seg" id="numbersMode" data-tip="numbers">
-            <button data-v="numbers" class="on">With numbers</button><button data-v="coloring">Without numbers</button>
-          </div>
           <label class="switch" data-tip="outlines">
             <input type="checkbox" id="detectOutlines" />
             <span class="track"></span>
             <span>Reuse drawn outlines <span class="i">i</span></span>
+          </label>
+          <label class="switch" data-tip="colorEdges" id="colorEdgesRow" hidden>
+            <input type="checkbox" id="colorEdges" />
+            <span class="track"></span>
+            <span>Keep strong color edges <span class="i">i</span></span>
           </label>
           <div id="lineSliders"></div>
         </section>

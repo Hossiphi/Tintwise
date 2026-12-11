@@ -176,7 +176,7 @@ export function dilate(mask: Uint8Array, w: number, h: number): Uint8Array {
 const N8 = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]] as const;
 
 /** Zhang–Suen thinning: reduces strokes to 1 px wide center lines. */
-function thin(mask: Uint8Array, w: number, h: number): Uint8Array {
+export function thin(mask: Uint8Array, w: number, h: number): Uint8Array {
   const s = mask.slice();
   for (let x = 0; x < w; x++) { s[x] = 0; s[(h - 1) * w + x] = 0; }
   for (let y = 0; y < h; y++) { s[y * w] = 0; s[y * w + w - 1] = 0; }

@@ -2,6 +2,7 @@
 
 import type { RGBImage, Result, Settings } from "./types";
 import { deltaEMatrix, imageToLab, labToRgb, rgbToLab } from "./color";
+import { closeGaps, followLineColor, limitRegions, lineArtRegions } from "./coloring";
 import { colorOutlines, maskContours } from "./contours";
 import { detectOutlines, dilate, innerStrokes, substituteOutlines, type OutlineDetection } from "./outlines";
 import { edt } from "./edt";
@@ -13,10 +14,32 @@ import { mixingRecipes } from "./mixing";
 import { placeNumbers } from "./numbers";
 import { colorStats, mergePalette, sortPalette } from "./palette";
 import {
-  DETAIL_MIN_MM2, DETAIL_MIN_WIDTH_MM, protectDetails, removeSmallRegions, restoreSeparations, smoothEdges,
+  connectedRegions, DETAIL_MIN_MM2, DETAIL_MIN_WIDTH_MM, protectDetails, removeSmallRegions, restoreSeparations, smoothEdges,
 } from "./regions";
 
 export type Progress = (fraction: number, text: string) => void;
+
+/** Light spots enclosed by ink and smaller than `maxArea`: mask with color index + 1 per pixel
+ *  (0 = no hole) and the colors that occur. The color of a spot is its most frequent color. */
+function inkHoles(ink: Uint8Array, L: Int32Array, w: number, h: number, maxArea: number): { mask: Int32Array; colors: number[] } {
+  const R = connectedRegions(Int32Array.from(ink), w, h);
+  const atBorder = new Uint8Array(R.n + 1);
+  for (let x = 0; x < w; x++) { atBorder[R.reg[x]] = 1; atBorder[R.reg[(h - 1) * w + x]] = 1; }
+  for (let y = 0; y < h; y++) { atBorder[R.reg[y * w]] = 1; atBorder[R.reg[y * w + w - 1]] = 1; }
+  const isHole = (r: number) => R.colorOf[r] === 0 && !atBorder[r] && R.area[r] <= maxArea;
+  const votes = new Map<number, Map<number, number>>();
+  for (let p = 0; p < L.length; p++) {
+    const r = R.reg[p];
+    if (!isHole(r)) continue;
+    let m = votes.get(r);
+    if (!m) { m = new Map(); votes.set(r, m); }
+    m.set(L[p], (m.get(L[p]) ?? 0) + 1);
+  }
+  const colorOf = new Map<number, number>();
+  for (const [r, m] of votes) colorOf.set(r, [...m.entries()].sort((a, b) => b[1] - a[1])[0][0]);
+  const mask = Int32Array.from(R.reg, (r) => (colorOf.has(r) ? colorOf.get(r)! + 1 : 0));
+  return { mask, colors: [...new Set(colorOf.values())] };
+}
 
 /** Crop box (x0, y0, x1, y1) with the given aspect ratio, centered on the image focus as far
  *  as possible – so the motif fills the format like a canvas. */
@@ -62,6 +85,7 @@ export function processImage(input: RGBImage, st: Settings, name: string, progre
   const ms = motifSize(label, fw, fh, img.w, img.h);
   const plan = tilePlan(ms.dw, ms.dh, st.printerMargin);
   const k = Math.round(st.colors);
+  const coloring = !st.numbers; // coloring page for children
 
   // working resolution: about 4 px/mm, limited for speed
   const longMm = Math.max(ms.dw, ms.dh);
@@ -149,8 +173,9 @@ export function processImage(input: RGBImage, st: Settings, name: string, progre
     // separate same-colored sections again that were separate in the original
     const r = restoreSeparations(L, L0, W, H, dE, n, minAreaPx, st.detailContrast);
     separatedTotal = r.separated;
-    // reused outlines: the narrow line regions are replaced by the neighboring regions
-    if (outlines && lineLab) return substituteOutlines(r.L, outlines.mask, W, H, ppm, centers, lineLab, minAreaPx);
+    // reused outlines (with numbers): the narrow line regions are replaced by the neighboring
+    // regions (coloring pages fill the shapes between the lines instead, see below)
+    if (outlines && lineLab && !coloring) return substituteOutlines(r.L, outlines.mask, W, H, ppm, centers, lineLab, minAreaPx);
     return r.L;
   };
 
@@ -173,8 +198,34 @@ export function processImage(input: RGBImage, st: Settings, name: string, progre
     L = Int32Array.from(L, (c) => m.mapping[c]);
   }
 
+  const available = used;
+
+  // coloring pages: with drawn lines, the lines come first and the shapes between them are
+  // filled with their main color; without, the regions are simplified for children
+  const sigma = Math.max(1, 0.25 * ppm * Math.sqrt(Math.max(st.smoothing, 0.25)));
+  let shapes: ReturnType<typeof lineArtRegions> | null = null;
+  let holes: { mask: Int32Array; colors: number[] } | null = null;
+  let ink: Uint8Array | null = null;
+  if (coloring && outlines) {
+    progress(0.78, "Following the drawn lines");
+    // all ink of the picture (complete strokes and dark areas such as pupils) is printed in black;
+    // the shapes between it are closed and filled with their main color
+    ink = followLineColor(outlines.mask, lab, W, H, lineLab!, 18);
+    const lines = closeGaps(outlines.mask, W, H, ppm);
+    for (let p = 0; p < N; p++) if (ink[p]) lines[p] = 1;
+    shapes = lineArtRegions(lines, L, centers, W, H, minAreaPx, st.colorEdges, st.detailContrast);
+    // light spots enclosed by ink (eye highlights, segments of a lime slice) stay open in the ink
+    holes = inkHoles(ink, L, W, H, 40 * ppm * ppm);
+    L = Int32Array.from(shapes.R, (r) => shapes!.colorOf[r]);
+  } else if (coloring) {
+    progress(0.78, "Simplifying regions");
+    L = limitRegions(L, W, H, Math.round(st.maxRegions), centers);
+  }
+
   // sort and renumber the palette
-  const usedColors = [...new Set(L)];
+  const usedSet = new Set(L);
+  for (const c of holes?.colors ?? []) usedSet.add(c); // colors of the open spots in the ink
+  const usedColors = [...usedSet];
   const order = sortPalette(centers, usedColors);
   const renumber = new Int32Array(centers.length / 3);
   order.forEach((c, i) => (renumber[c] = i));
@@ -183,28 +234,51 @@ export function processImage(input: RGBImage, st: Settings, name: string, progre
   const paletteLab = new Float32Array(3 * kFinal);
   order.forEach((c, i) => paletteLab.set(centers.subarray(3 * c, 3 * c + 3), 3 * i));
   const paletteRgb = order.map((_, i) => labToRgb(paletteLab[3 * i], paletteLab[3 * i + 1], paletteLab[3 * i + 2]));
-  const note = kFinal < k
-    ? `At this size the image only has ${kFinal} distinguishable colors (color distance ≥ ${st.minColorDistance} ΔE2000, paintable region size).`
+  const note = available < k
+    ? `At this size the image only has ${available} distinguishable colors (color distance ≥ ${st.minColorDistance} ΔE2000, paintable region size).`
     : "";
-  progress(0.8, "Placing numbers");
 
-  // drawn outlines that do not lie on a region border (strands, folds) become extra lines that
-  // run up to the borders; shapes they enclose get their own number
-  const inner = outlines ? innerStrokes(outlines.mask, L, W, H, ppm, st.smoothing) : null;
-  const { numbers, nRegions } = placeNumbers(L, W, H, ppm, 3.5, 9,
-    outlines ? dilate(outlines.mask, W, H) : undefined, inner?.barrier);
+  let numbers: Result["numbers"] = [], nRegions: number, lineStrokes: Float32Array[] = [], lineShapes: Float32Array[] = [];
+  const solidLoops: Float32Array[] = [], holeLoops: Result["holeShapes"] = [];
+  let colorOutlinesResult: Result["outlines"];
+  if (shapes) {
+    // outlines of every shape (also between shapes of the same color) and the drawn strokes inside them
+    progress(0.85, "Tracing outlines");
+    const colorOf = shapes.colorOf.map((c) => renumber[c]);
+    const inkSigma = Math.max(0.8, 0.2 * ppm);
+    solidLoops.push(...maskContours(ink!, W, H, inkSigma));
+    for (const c of holes!.colors) {
+      const m = Uint8Array.from(holes!.mask, (v) => (v === c + 1 ? 1 : 0));
+      holeLoops.push({ color: renumber[c], loops: maskContours(m, W, H, inkSigma) });
+    }
+    colorOutlinesResult = colorOutlines(shapes.R, W, H, shapes.n, sigma).map((o) => ({ color: colorOf[o.color], loops: o.loops }));
+    nRegions = shapes.n;
+  } else {
+    // drawn outlines that do not lie on a region border (strands, folds) become extra lines that
+    // run up to the borders; shapes they enclose get their own number
+    const inner = outlines ? innerStrokes(outlines.mask, L, W, H, ppm, st.smoothing) : null;
+    if (coloring) {
+      progress(0.85, "Counting regions");
+      nRegions = connectedRegions(L, W, H).n;
+    } else {
+      progress(0.8, "Placing numbers");
+      ({ numbers, nRegions } = placeNumbers(L, W, H, ppm, 3.5, 9,
+        outlines ? dilate(outlines.mask, W, H) : undefined, inner?.barrier));
+    }
+    progress(0.95, "Tracing outlines");
+    colorOutlinesResult = colorOutlines(L, W, H, kFinal, sigma);
+    lineStrokes = inner ? inner.strokes : [];
+    lineShapes = outlines ? maskContours(outlines.mask, W, H, Math.max(0.8, 0.15 * ppm)) : [];
+  }
   const nLeaders = numbers.filter((n) => n.anchor).length;
-  progress(0.88, "Computing mixing recipes");
+  progress(0.97, "Computing mixing recipes");
   const recipes = mixingRecipes(paletteLab);
-  progress(0.95, "Tracing outlines");
-  const colorOutlinesResult = colorOutlines(L, W, H, kFinal, Math.max(1, 0.25 * ppm * Math.sqrt(Math.max(st.smoothing, 0.25))));
   void separatedTotal;
-  const lineStrokes = inner ? inner.strokes : [];
-  const lineShapes = outlines ? maskContours(outlines.mask, W, H, Math.max(0.8, 0.15 * ppm)) : [];
 
   return {
     name, settings: st, motif: ms, plan, cropBox, W, H, ppm, L, saliency: sal, paletteLab, paletteRgb,
     numbers, nRegions, nLeaders, recipes, outlines: colorOutlinesResult, outlinesUsed: !!outlines, lineStrokes, lineShapes,
+    solidShapes: solidLoops, holeShapes: holeLoops,
     note, duration: (performance.now() - t0) / 1000,
   };
 }

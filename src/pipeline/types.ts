@@ -16,22 +16,29 @@ export interface Settings {
   crop: boolean;               // crop the image so the motif fills the format exactly
   cropCenter: [number, number] | null; // chosen crop center (relative 0..1), null = around the image focus
   smoothing: number;           // factor for smoothing the region borders (1 = normal)
-  numbers: boolean;            // false = coloring page without numbers (only affects drawing)
+  numbers: boolean;            // false = coloring page for children (without numbers)
   lineWidth: number;           // outline width in mm (only affects drawing)
   detectOutlines: boolean;     // reuse outlines already drawn in the picture (line art)
+  colorEdges: boolean;         // coloring page from drawn lines: keep strong color edges as extra lines
+  maxRegions: number;          // coloring page without drawn lines: at most this many regions
 }
 
 export const DEFAULT_SETTINGS: Settings = {
   format: "A4", size: "", colors: 20, orientation: "auto", focus: 1.5, minColorDistance: 5,
   detailContrast: 12, minArea: 5, minWidth: 1.6, printerMargin: 5, crop: false, cropCenter: null,
-  smoothing: 1, numbers: true, lineWidth: 0.12, detectOutlines: false,
+  smoothing: 1, numbers: true, lineWidth: 0.12, detectOutlines: false, colorEdges: false, maxRegions: 80,
 };
 
-/** Defaults that change with the template type: a coloring page gets thicker, clearly smoother
- *  lines and fewer colors. */
-export const MODE_DEFAULTS = {
-  numbers: { colors: 20, lineWidth: 0.12, smoothing: 1, detectOutlines: false },
-  coloring: { colors: 10, lineWidth: 0.45, smoothing: 2.5, detectOutlines: true },
+/** Settings that every template type (tab) keeps separately, with their defaults: a coloring page
+ *  for children gets bold, clearly smoother lines, fewer colors and larger regions. */
+export const MODE_KEYS = ["colors", "lineWidth", "smoothing", "minArea", "minWidth", "detailContrast", "maxRegions",
+  "detectOutlines", "colorEdges"] as const;
+export type ModeValues = Pick<Settings, (typeof MODE_KEYS)[number]>;
+export const MODE_DEFAULTS: { numbers: ModeValues; coloring: ModeValues } = {
+  numbers: { colors: 20, lineWidth: 0.12, smoothing: 1, minArea: 5, minWidth: 1.6, detailContrast: 12, maxRegions: 80,
+    detectOutlines: false, colorEdges: false },
+  coloring: { colors: 10, lineWidth: 1.2, smoothing: 2.5, minArea: 4, minWidth: 2.5, detailContrast: 25, maxRegions: 80,
+    detectOutlines: true, colorEdges: true },
 };
 
 /** How the template is drawn (can change without recomputing). */
@@ -76,6 +83,8 @@ export interface Result {
   outlinesUsed: boolean;                     // outlines of the picture were detected and reused
   lineStrokes: Float32Array[];               // their center lines inside regions (open polylines)
   lineShapes: Float32Array[];                // their original shapes (closed loops, even-odd) for the colored template
+  solidShapes: Float32Array[];               // coloring page: shapes filled in black (pupils, noses; even-odd)
+  holeShapes: ColorOutline[];                // coloring page: light shapes inside them that stay white (highlights)
   note: string;
   duration: number;
 }

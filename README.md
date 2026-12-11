@@ -35,10 +35,11 @@ fit into the printable area of an A4 sheet, the template is printed on two pages
   image focus. You can also keep the whole picture instead. If the motif is larger than a sheet
   of A4, the template is split across several pages with overlapping glue strips. Every part is
   centered on its sheet, so printers with larger margins cut evenly on all sides.
-- **Paint by numbers or coloring page.** Switch to *Without numbers* to get a coloring page with
-  thicker, smoother lines. Line width and line smoothing are adjustable.
+- **Paint by numbers or coloring page.** Two tabs, each with its own settings. The *Coloring page*
+  tab makes a page for children: no numbers, bold black lines and few, large, closed shapes.
 - **Reuses drawn outlines.** Comics, cartoons and line art keep their own lines: they are
-  detected and used as template lines instead of becoming narrow regions.
+  detected and used as template lines instead of becoming narrow regions. On a coloring page the
+  lines come first: small gaps in them are closed and every shape between them gets one color.
 - **Choose the crop yourself.** Drag the crop frame over the original picture; by default it is
   placed around the detected image focus.
 - **Smart color reduction.** Nuances that are hard to tell apart are merged first. Tintwise
@@ -88,7 +89,7 @@ The recipes come from a simulation and are guide values, so test-mix a small amo
 1. Open **https://hossiphi.github.io/Tintwise/**.
 2. Drop a picture onto the page or click the drop area to choose one, or click
    **Try the example picture**.
-3. Choose *With numbers* (paint by numbers) or *Without numbers* (coloring page), the final
+3. Choose the *Paint by numbers* or *Coloring page* tab at the top of the sidebar, the final
    size – a DIN format or *Custom size* in cm or inches – and the orientation, then adjust the
    sliders. In the *Original Image* view you can drag the crop frame to choose the part of the picture
    (double-click it for the automatic crop again). Hover over a setting to see what it does. The preview recomputes after
@@ -104,20 +105,47 @@ In the app, hover over a setting (or its ⓘ) to see the same explanation, inclu
 when you move a slider to the left or to the right. All examples below use the example picture
 with the defaults (motif A4, 20 colors) and change one setting at a time.
 
-**With / without numbers.** *With numbers* gives a classic paint-by-numbers template.
-*Without numbers* gives a coloring page: no numbers and darker lines. Switching sets suitable
-defaults – without numbers the lines get thicker and clearly smoother, and only 10 colors are
-used; drawn outlines of the picture are reused. You can still change everything afterwards.
+**Paint by numbers / Coloring page.** Two tabs, each keeps its own settings. *Paint by numbers*
+gives a classic template with numbered regions and light gray lines that disappear under the
+paint. *Coloring page* gives a page for children that looks like a page from a coloring book: no
+numbers, heavy black lines (1.2 mm), smoother borders and 10 colors; the *Colored Template* shows
+the colored page with its black lines. The coloring page defaults were tuned on several cartoon
+pictures so that facial details – eyes with their highlights, nose, mouth, tongue, cheeks, a
+winking eye – are always kept.
+
+- With drawn outlines (*Reuse drawn outlines* on and lines found in the picture), the lines come
+  first. Starting from the detected lines, everything connected to them in the color of the lines
+  is collected – complete strokes, but also dark areas such as pupils, a nose or a helmet visor.
+  This "ink" is printed in black in its original shape, so black things stay black areas, and
+  light spots inside it (eye highlights, the segments of a lime slice) stay open. Small gaps of up
+  to about 3 mm in the lines are closed, so every shape is really closed, and each shape between
+  the lines gets the color that covers most of it; shading without a line of its own disappears.
+  All borders are drawn at least as thick as the chosen *Line width*. Shapes down to 4 mm² are
+  kept.
+- Without drawn outlines (photos, flat illustrations, or the switch off), the regions are
+  simplified until there are at most *Maximum regions* of them.
 
 **Reuse drawn outlines.** If the picture already has drawn outlines (comics, cartoons, line art),
-Tintwise detects them and uses them as the template lines: the regions meet in the middle of each
+Tintwise detects them and uses them as the template lines. For paint by numbers, the regions are
+computed as usual and the line areas are then given to the neighboring regions: they meet in the middle of each
 line instead of every line becoming a narrow region with a number of its own, and strokes inside a
 region (strands of hair, folds) are kept as lines that run up to the region borders, so every
 shape is closed (enclosed shapes of the same color get their own number). All lines are drawn
 with the chosen *Line width*; in the *Colored Template* the drawn lines appear in black. Default:
 off for templates with numbers, on for coloring pages. Photos and flat
 illustrations without outlines are left unchanged. Switch it off if thin dark details are wrongly
-treated as lines.
+treated as lines. Coloring pages use the lines directly (see above).
+
+**Keep strong color edges** (coloring page with drawn outlines only) – larger areas of a clearly
+different color inside a shape, such as a strong shadow or a pattern without a line of its own,
+keep their own line – for example rosy cheeks, a colored patch in the fur or a heart. How different
+the color must be is set by *Detail contrast* (default 25 ΔE on coloring pages, so soft shading
+does not get lines). On by default; off: every shape between the drawn lines has one color – the
+simplest page.
+
+**Maximum regions** (coloring page without drawn outlines only) – the template is simplified
+until it has at most this many regions; the smallest regions are merged into their neighbors.
+◀ fewer, larger regions, good for small children · ▶ more regions and details.
 
 **Line width** (mm) – the width of the outlines in the PDF and the preview; changes are shown
 immediately, without recomputing.
@@ -169,7 +197,8 @@ background.
 
 **Detail contrast** – small, high-contrast details such as eye highlights, eyelashes, the nose
 or the mouth are kept even when they are smaller than the minimum size, down to a tenth of the
-minimum area.
+minimum area. On a coloring page with drawn outlines it also decides which color edges keep a line
+of their own (see *Keep strong color edges*).
 ◀ more details are kept, even faint ones, which means more tiny regions ·
 ▶ only very strong details are kept, which gives a cleaner template.
 

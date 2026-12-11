@@ -4,7 +4,7 @@ import type { Result, TemplateStyle } from "./pipeline/types";
 import { labelRadiusPx, PT_PER_MM } from "./pipeline/numbers";
 
 export const LINE_COLOR = "#7f7f7f";        // light enough to disappear under paint
-export const COLORING_LINE_COLOR = "#4d4d4d"; // coloring pages: darker lines
+export const COLORING_LINE_COLOR = "#000000"; // coloring pages for children: black lines
 export const NUMBER_COLOR = "#5a5a5a";
 export const DRAWN_LINE_COLOR = "#000000";  // reused outlines in the colored template
 
@@ -19,8 +19,9 @@ function loopPath(loop: Float32Array, s: number): Path2D {
   return path;
 }
 
-/** Painted picture without outlines: raster base (fills hairline gaps) + smooth vector areas. */
-export function drawPainted(ctx: CanvasRenderingContext2D, res: Result, scale: number): void {
+/** Painted picture: raster base (fills hairline gaps) + smooth vector areas; coloring pages keep
+ *  their black lines, like a finished coloring book page. */
+export function drawPainted(ctx: CanvasRenderingContext2D, res: Result, scale: number, style: TemplateStyle): void {
   const base = new ImageData(res.W, res.H);
   for (let p = 0; p < res.W * res.H; p++) {
     const c = res.paletteRgb[res.L[p]];
@@ -44,22 +45,36 @@ export function drawPainted(ctx: CanvasRenderingContext2D, res: Result, scale: n
     ctx.fillStyle = DRAWN_LINE_COLOR;
     ctx.fill(path, "evenodd");
   }
+  if (!style.numbers) {
+    strokeLines(ctx, res, scale, Math.max(0.6, style.lineWidth * scale * res.ppm), COLORING_LINE_COLOR);
+    fillSolids(ctx, res, scale, (i) => css(res.paletteRgb[i]));
+  }
 }
 
-/** Template: outlines and (optionally) numbers. `scale` = canvas pixels per template pixel. */
-export function drawTemplate(ctx: CanvasRenderingContext2D, res: Result, scale: number, style: TemplateStyle): void {
-  const pxPerMm = scale * res.ppm;
-  const lw = Math.max(0.6, style.lineWidth * pxPerMm);
-  ctx.fillStyle = "white";
-  ctx.fillRect(0, 0, res.W * scale, res.H * scale);
-  ctx.strokeStyle = style.numbers ? LINE_COLOR : COLORING_LINE_COLOR;
+/** Coloring page: pupils, noses, ... in black, their highlights white (drawn over the lines). */
+function fillSolids(ctx: CanvasRenderingContext2D, res: Result, scale: number, holeColor: (color: number) => string): void {
+  if (!res.solidShapes.length) return;
+  const path = new Path2D();
+  for (const loop of res.solidShapes) path.addPath(loopPath(loop, scale));
+  ctx.fillStyle = COLORING_LINE_COLOR;
+  ctx.fill(path, "evenodd");
+  for (const o of res.holeShapes) {
+    const hp = new Path2D();
+    for (const loop of o.loops) hp.addPath(loopPath(loop, scale));
+    ctx.fillStyle = holeColor(o.color);
+    ctx.fill(hp, "evenodd");
+  }
+}
+
+/** All template lines: region outlines, picture border and reused strokes inside regions. */
+function strokeLines(ctx: CanvasRenderingContext2D, res: Result, scale: number, lw: number, color: string): void {
+  ctx.strokeStyle = color;
   ctx.lineWidth = lw;
   ctx.lineJoin = "round";
   const path = new Path2D();
   for (const o of res.outlines) for (const loop of o.loops) path.addPath(loopPath(loop, scale));
   ctx.stroke(path);
   ctx.strokeRect(0, 0, res.W * scale, res.H * scale);
-  // reused outlines of the picture inside regions, drawn like all other lines
   if (res.lineStrokes.length) {
     const lines = new Path2D();
     for (const pts of res.lineStrokes) {
@@ -70,6 +85,16 @@ export function drawTemplate(ctx: CanvasRenderingContext2D, res: Result, scale: 
     ctx.stroke(lines);
     ctx.lineCap = "butt";
   }
+}
+
+/** Template: outlines and (optionally) numbers. `scale` = canvas pixels per template pixel. */
+export function drawTemplate(ctx: CanvasRenderingContext2D, res: Result, scale: number, style: TemplateStyle): void {
+  const pxPerMm = scale * res.ppm;
+  const lw = Math.max(0.6, style.lineWidth * pxPerMm);
+  ctx.fillStyle = "white";
+  ctx.fillRect(0, 0, res.W * scale, res.H * scale);
+  strokeLines(ctx, res, scale, lw, style.numbers ? LINE_COLOR : COLORING_LINE_COLOR);
+  if (!style.numbers) fillSolids(ctx, res, scale, () => "white");
   if (!style.numbers) return;
   ctx.fillStyle = NUMBER_COLOR;
   ctx.strokeStyle = NUMBER_COLOR;
@@ -114,6 +139,6 @@ export function renderToCanvas(res: Result, kind: "painted" | "template", size: 
   const c = document.createElement("canvas");
   c.width = Math.round(res.W * scale); c.height = Math.round(res.H * scale);
   const ctx = c.getContext("2d")!;
-  if (kind === "painted") drawPainted(ctx, res, scale); else drawTemplate(ctx, res, scale, style);
+  if (kind === "painted") drawPainted(ctx, res, scale, style); else drawTemplate(ctx, res, scale, style);
   return c;
 }

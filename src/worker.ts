@@ -13,7 +13,7 @@ self.onmessage = (ev: MessageEvent<WorkerRequest>) => {
     const transfer: Transferable[] = [result.L.buffer, result.saliency.buffer];
     for (const o of result.outlines) for (const l of o.loops) transfer.push(l.buffer);
     for (const l of result.lineStrokes) transfer.push(l.buffer);
-    for (const l of result.lineShapes) transfer.push(l.buffer);
+    for (const l of [...result.lineShapes, ...result.solidShapes, ...result.holeShapes.flatMap((o) => o.loops)]) transfer.push(l.buffer);
     post({ type: "done", result }, transfer);
   } catch (e) {
     post({ type: "error", message: e instanceof Error ? `${e.message}\n${e.stack ?? ""}` : String(e) });

@@ -14,7 +14,7 @@ const HEADER_NAMES: Record<string, string[]> = {
   P: ["Phthalo-", "cyanine Blue"], U: ["Ultramarine", "Blue"], K: ["Mars", "Black"],
 };
 const LINE_RGB: [number, number, number] = [127, 127, 127];          // disappears under paint
-const COLORING_LINE_RGB: [number, number, number] = [77, 77, 77];    // coloring pages: darker
+const COLORING_LINE_RGB: [number, number, number] = [0, 0, 0];       // coloring pages for children: black
 const NUMBER_RGB: [number, number, number] = [90, 90, 90];
 const ptToMm = (pt: number) => pt / PT_PER_MM;
 const to255 = (c: [number, number, number]): [number, number, number] => [c[0] * 255, c[1] * 255, c[2] * 255];
@@ -104,7 +104,25 @@ function drawTemplate(doc: jsPDF, res: Result, style: TemplateStyle, win: [numbe
     doc.lines(deltas, X(pts[0]), Y(pts[1]), [1, 1], "S", false);
   }
   doc.setLineCap("butt");
-  if (!style.numbers) { doc.restoreGraphicsState(); return; }
+  if (!style.numbers) {
+    // coloring page: pupils, noses, ... in black, their highlights white
+    const fillLoops = (loops: Float32Array[]) => {
+      for (const loop of loops) {
+        doc.moveTo(X(loop[0]), Y(loop[1]));
+        for (let i = 2; i < loop.length; i += 2) doc.lineTo(X(loop[i]), Y(loop[i + 1]));
+        doc.close();
+      }
+    };
+    if (res.solidShapes.length) {
+      doc.setFillColor(...COLORING_LINE_RGB);
+      fillLoops(res.solidShapes);
+      doc.fillEvenOdd();
+      doc.setFillColor(255, 255, 255);
+      for (const o of res.holeShapes) { fillLoops(o.loops); doc.fillEvenOdd(); }
+    }
+    doc.restoreGraphicsState();
+    return;
+  }
   doc.setFont("helvetica", "normal");
   doc.setTextColor(...NUMBER_RGB);
   doc.setFillColor(...NUMBER_RGB);
@@ -285,7 +303,7 @@ export function buildPdf(res: Result, style: TemplateStyle): jsPDF {
   // example picture (raster, fitted onto one portrait page)
   doc = newPage(doc, false);
   const [x, y, w, h, s] = fullPage(res, false);
-  const canvas = renderToCanvas(res, "painted", Math.min(2400, Math.round(Math.max(w, h) * 8)));
+  const canvas = renderToCanvas(res, "painted", Math.min(2400, Math.round(Math.max(w, h) * 8)), style);
   doc.addImage(canvas.toDataURL("image/png"), "PNG", x, y, w, h);
   if (nParts > 1) {
     doc.setDrawColor(51, 51, 51);
