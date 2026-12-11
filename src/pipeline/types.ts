@@ -1,0 +1,68 @@
+// Shared types between the UI, the worker and the PDF export.
+
+import type { MotifSize, TilePlan } from "./layout";
+
+export interface Settings {
+  format: string;              // DIN format of the painting ...
+  size: string;                // ... or a custom final size, e.g. "40x50cm" / "16x20in"
+  colors: number;
+  orientation: "auto" | "portrait" | "landscape";
+  focus: number;
+  minColorDistance: number;    // ΔE2000
+  detailContrast: number;      // ΔE2000
+  minArea: number;             // mm²
+  minWidth: number;            // mm
+  printerMargin: number;       // mm
+  crop: boolean;               // crop the image so the motif fills the format exactly
+}
+
+export const DEFAULT_SETTINGS: Settings = {
+  format: "A4", size: "", colors: 20, orientation: "auto", focus: 1.5, minColorDistance: 5,
+  detailContrast: 12, minArea: 5, minWidth: 1.6, printerMargin: 5, crop: true,
+};
+
+/** An RGB image with float channels in [0, 1], interleaved. */
+export interface RGBImage { w: number; h: number; data: Float32Array }
+
+export interface NumberLabel {
+  x: number; y: number;        // position in template pixels
+  color: number;               // palette index
+  fs: number;                  // font size in pt
+  anchor: [number, number] | null; // point inside a too-small region (leader line), or null
+}
+
+export interface Recipe {
+  parts: number[];             // per base paint
+  rgb: [number, number, number]; // simulated mixture
+  dE: number;                  // ΔE2000 to the target color
+  direction: number[];         // per base paint: +1 a little more, -1 a little less, 0
+}
+
+/** Closed outline loops of one palette color, as flat [x0, y0, x1, y1, ...] arrays in template pixels. */
+export interface ColorOutline { color: number; loops: Float32Array[] }
+
+export interface Result {
+  name: string;
+  settings: Settings;
+  motif: MotifSize;
+  plan: TilePlan;
+  cropBox: [number, number, number, number]; // in pixels of the loaded image
+  W: number; H: number; ppm: number;         // template size in pixels, pixels per mm
+  L: Int32Array;                             // palette index per template pixel
+  saliency: Float32Array;                    // focus map (W × H)
+  paletteLab: Float32Array;
+  paletteRgb: [number, number, number][];
+  numbers: NumberLabel[];
+  nRegions: number;
+  nLeaders: number;
+  recipes: Recipe[];
+  outlines: ColorOutline[];
+  note: string;
+  duration: number;
+}
+
+export type WorkerRequest = { type: "process"; image: RGBImage; settings: Settings; name: string };
+export type WorkerResponse =
+  | { type: "progress"; fraction: number; text: string }
+  | { type: "done"; result: Result }
+  | { type: "error"; message: string };

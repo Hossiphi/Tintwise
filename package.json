@@ -1,0 +1,20 @@
+{
+  "name": "tintwise",
+  "private": true,
+  "version": "2.0.0",
+  "description": "Turn any picture into a printable paint-by-numbers template – in the browser.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview"
+  },
+  "license": "SEE LICENSE IN LICENSE",
+  "dependencies": {
+    "jspdf": "^4.2.1"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
+  }
+}

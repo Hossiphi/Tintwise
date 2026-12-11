@@ -1,0 +1,94 @@
+// Where the numbers go: center of the largest inscribed circle of every region; regions that
+// are too small get their number next to them with a leader line.
+
+import type { NumberLabel } from "./types";
+import { connectedRegions, innerDistance } from "./regions";
+
+export const PT_PER_MM = 72 / 25.4;
+
+export function fontSizePt(radiusMm: number, digits: number, minPt: number, maxPt: number): number {
+  const emMm = (2 * 0.85 * radiusMm) / Math.hypot(0.64 * digits, 0.73);
+  return Math.min(maxPt, Math.max(minPt, emMm * PT_PER_MM));
+}
+
+export function labelRadiusPx(fsPt: number, digits: number, ppm: number): number {
+  const emMm = fsPt / PT_PER_MM;
+  return 0.5 * Math.hypot(0.64 * digits * emMm, 0.73 * emMm) * ppm;
+}
+
+export function placeNumbers(L: Int32Array, w: number, h: number, ppm: number, minPt: number, maxPt: number,
+  leaderPt = 4.5, spacingMm = 45, maxPerRegion = 6): { numbers: NumberLabel[]; nRegions: number } {
+  const R = connectedRegions(L, w, h);
+  const dist = innerDistance(L, w, h);
+  const spacingPx = spacingMm * ppm;
+  const occupied = new Uint8Array(w * h);
+  const numbers: NumberLabel[] = [];
+  const tooSmall: [number, number, number][] = [];
+
+  const occupy = (cx: number, cy: number, r: number) => {
+    const rr = Math.ceil(r);
+    for (let y = Math.max(0, Math.round(cy) - rr); y <= Math.min(h - 1, Math.round(cy) + rr); y++) {
+      for (let x = Math.max(0, Math.round(cx) - rr); x <= Math.min(w - 1, Math.round(cx) + rr); x++) {
+        if ((x - cx) ** 2 + (y - cy) ** 2 <= rr * rr) occupied[y * w + x] = 1;
+      }
+    }
+  };
+
+  for (let r = 1; r <= R.n; r++) {
+    const x0 = R.box[4 * r], y0 = R.box[4 * r + 1], x1 = R.box[4 * r + 2], y1 = R.box[4 * r + 3];
+    const cw = x1 - x0, ch = y1 - y0;
+    const d = new Float32Array(cw * ch);
+    for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) {
+      const p = (y + y0) * w + x + x0;
+      d[y * cw + x] = R.reg[p] === r ? dist[p] : -1;
+    }
+    const color = R.colorOf[r];
+    const digits = String(color + 1).length;
+    const areaMm2 = R.area[r] / (ppm * ppm);
+    const count = areaMm2 < spacingMm * spacingMm ? 1 : maxPerRegion;
+    for (let i = 0; i < count; i++) {
+      let j = 0;
+      for (let q = 1; q < d.length; q++) if (d[q] > d[j]) j = q;
+      const rad = d[j];
+      const ly = Math.floor(j / cw), lx = j % cw;
+      const gx = lx + x0 + 0.5, gy = ly + y0 + 0.5;
+      const fsRaw = fontSizePt((rad + 0.5) / ppm, digits, 0, 99);
+      if (rad < 0 || (i > 0 && fsRaw < Math.max(minPt, 5))) break;
+      if (fsRaw < minPt) { tooSmall.push([gx, gy, color]); break; } // later with a leader line
+      const fs = Math.min(fsRaw, maxPt);
+      numbers.push({ x: gx, y: gy, color, fs, anchor: null });
+      occupy(gx, gy, labelRadiusPx(fs, digits, ppm));
+      // block the surroundings so further numbers in the same region keep their distance
+      for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) {
+        if ((x - lx) ** 2 + (y - ly) ** 2 < spacingPx * spacingPx) d[y * cw + x] = -1;
+      }
+    }
+  }
+
+  // numbers for very small regions go next to them: into free region interiors, close to the
+  // detail, without covering other numbers
+  for (const [ax, ay, color] of tooSmall) {
+    const digits = String(color + 1).length;
+    const rl = labelRadiusPx(leaderPt, digits, ppm);
+    let best: [number, number, number] | null = null;
+    for (const dMm of [2.5, 3.5, 5, 7, 9]) {
+      for (let k = 0; k < 16; k++) {
+        const ang = (k * 22.5 * Math.PI) / 180;
+        const cx = ax + Math.cos(ang) * dMm * ppm, cy = ay + Math.sin(ang) * dMm * ppm;
+        if (!(rl < cx && cx < w - rl && rl < cy && cy < h - rl)) continue;
+        let blocked = false;
+        for (let y = Math.floor(cy - rl); y <= Math.floor(cy + rl) && !blocked; y++) {
+          for (let x = Math.floor(cx - rl); x <= Math.floor(cx + rl); x++) if (occupied[y * w + x]) { blocked = true; break; }
+        }
+        if (blocked) continue;
+        const free = Math.min(dist[Math.floor(cy) * w + Math.floor(cx)] / rl, 1.5);
+        const score = free - 0.12 * dMm;
+        if (!best || score > best[0]) best = [score, cx, cy];
+      }
+    }
+    if (!best) { numbers.push({ x: ax, y: ay, color, fs: minPt * 0.75, anchor: null }); continue; }
+    numbers.push({ x: best[1], y: best[2], color, fs: leaderPt, anchor: [ax, ay] });
+    occupy(best[1], best[2], rl);
+  }
+  return { numbers, nRegions: R.n };
+}

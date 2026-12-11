@@ -1,0 +1,117 @@
+// Drawing the results onto canvases (preview and the raster image of the example page).
+
+import type { Result } from "./pipeline/types";
+import { labelRadiusPx, PT_PER_MM } from "./pipeline/numbers";
+
+export const LINE_COLOR = "#7f7f7f";
+export const NUMBER_COLOR = "#5a5a5a";
+
+const css = (c: [number, number, number]) =>
+  `rgb(${Math.round(c[0] * 255)}, ${Math.round(c[1] * 255)}, ${Math.round(c[2] * 255)})`;
+
+function loopPath(loop: Float32Array, s: number): Path2D {
+  const path = new Path2D();
+  path.moveTo(loop[0] * s, loop[1] * s);
+  for (let i = 2; i < loop.length; i += 2) path.lineTo(loop[i] * s, loop[i + 1] * s);
+  path.closePath();
+  return path;
+}
+
+/** Painted picture without outlines: raster base (fills hairline gaps) + smooth vector areas. */
+export function drawPainted(ctx: CanvasRenderingContext2D, res: Result, scale: number): void {
+  const base = new ImageData(res.W, res.H);
+  for (let p = 0; p < res.W * res.H; p++) {
+    const c = res.paletteRgb[res.L[p]];
+    base.data[4 * p] = c[0] * 255; base.data[4 * p + 1] = c[1] * 255; base.data[4 * p + 2] = c[2] * 255; base.data[4 * p + 3] = 255;
+  }
+  const tmp = document.createElement("canvas");
+  tmp.width = res.W; tmp.height = res.H;
+  tmp.getContext("2d")!.putImageData(base, 0, 0);
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(tmp, 0, 0, res.W * scale, res.H * scale);
+  for (const o of res.outlines) {
+    const path = new Path2D();
+    for (const loop of o.loops) path.addPath(loopPath(loop, scale));
+    ctx.fillStyle = css(res.paletteRgb[o.color]);
+    ctx.fill(path, "evenodd");
+  }
+}
+
+/** Template: outlines and numbers. `scale` = canvas pixels per template pixel. */
+export function drawTemplate(ctx: CanvasRenderingContext2D, res: Result, scale: number): void {
+  const pxPerMm = scale * res.ppm;
+  const lw = Math.max(0.6, 0.35 / PT_PER_MM * pxPerMm);
+  ctx.fillStyle = "white";
+  ctx.fillRect(0, 0, res.W * scale, res.H * scale);
+  ctx.strokeStyle = LINE_COLOR;
+  ctx.lineWidth = lw;
+  ctx.lineJoin = "round";
+  const path = new Path2D();
+  for (const o of res.outlines) for (const loop of o.loops) path.addPath(loopPath(loop, scale));
+  ctx.stroke(path);
+  ctx.strokeRect(0, 0, res.W * scale, res.H * scale);
+  ctx.fillStyle = NUMBER_COLOR;
+  ctx.strokeStyle = NUMBER_COLOR;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  for (const n of res.numbers) {
+    const fsPx = (n.fs / PT_PER_MM) * pxPerMm;
+    if (n.anchor) {
+      const [ax, ay] = n.anchor;
+      const rl = labelRadiusPx(n.fs, String(n.color + 1).length, res.ppm);
+      const len = Math.max(Math.hypot(n.x - ax, n.y - ay), 1e-6);
+      const ex = n.x + ((ax - n.x) / len) * rl, ey = n.y + ((ay - n.y) / len) * rl;
+      ctx.lineWidth = lw * 0.7;
+      ctx.beginPath(); ctx.moveTo(ex * scale, ey * scale); ctx.lineTo(ax * scale, ay * scale); ctx.stroke();
+      ctx.beginPath(); ctx.arc(ax * scale, ay * scale, Math.max(0.6, lw), 0, 2 * Math.PI); ctx.fill();
+    }
+    ctx.font = `${fsPx.toFixed(2)}px Helvetica, Arial, sans-serif`;
+    ctx.fillText(String(n.color + 1), n.x * scale, n.y * scale);
+  }
+}
+
+/** Focus map as a heat map (dark = background, bright = focus). */
+export function focusCanvas(res: Result): HTMLCanvasElement {
+  const stops: [number, number, number][] = [[0, 0, 4], [80, 18, 123], [183, 55, 121], [252, 137, 97], [252, 253, 191]];
+  const img = new ImageData(res.W, res.H);
+  for (let p = 0; p < res.W * res.H; p++) {
+    const v = Math.min(0.9999, Math.max(0, res.saliency[p])) * (stops.length - 1);
+    const i = Math.floor(v), t = v - i, a = stops[i], b = stops[i + 1];
+    img.data[4 * p] = a[0] + t * (b[0] - a[0]); img.data[4 * p + 1] = a[1] + t * (b[1] - a[1]);
+    img.data[4 * p + 2] = a[2] + t * (b[2] - a[2]); img.data[4 * p + 3] = 255;
+  }
+  const c = document.createElement("canvas");
+  c.width = res.W; c.height = res.H;
+  c.getContext("2d")!.putImageData(img, 0, 0);
+  return c;
+}
+
+/** Canvas with the painted picture or the template, longest side `size` pixels. */
+export function renderToCanvas(res: Result, kind: "painted" | "template", size: number): HTMLCanvasElement {
+  const scale = size / Math.max(res.W, res.H);
+  const c = document.createElement("canvas");
+  c.width = Math.round(res.W * scale); c.height = Math.round(res.H * scale);
+  const ctx = c.getContext("2d")!;
+  if (kind === "painted") drawPainted(ctx, res, scale); else drawTemplate(ctx, res, scale);
+  return c;
+}
+
+/** Original picture with the used crop area highlighted (outside dimmed). */
+export function originalWithCrop(original: HTMLCanvasElement, crop: [number, number, number, number] | null): HTMLCanvasElement {
+  const c = document.createElement("canvas");
+  c.width = original.width; c.height = original.height;
+  const ctx = c.getContext("2d")!;
+  ctx.drawImage(original, 0, 0);
+  if (crop && !(crop[0] === 0 && crop[1] === 0 && crop[2] === c.width && crop[3] === c.height)) {
+    const [x0, y0, x1, y1] = crop;
+    ctx.fillStyle = "rgba(20, 20, 20, 0.45)";
+    ctx.beginPath();
+    ctx.rect(0, 0, c.width, c.height);
+    ctx.rect(x0, y0, x1 - x0, y1 - y0);
+    ctx.fill("evenodd");
+    ctx.strokeStyle = "white";
+    ctx.lineWidth = Math.max(2, c.width / 300);
+    ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+  }
+  return c;
+}

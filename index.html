@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Tintwise – paint-by-numbers generator</title>
+    <meta name="description" content="Turn any picture into a printable paint-by-numbers template with mixing recipes – right in your browser." />
+    <link rel="icon" type="image/png" href="./icon.png" />
+  </head>
+  <body>
+    <div id="app">
+      <aside class="sidebar">
+        <header class="brand">
+          <img src="./icon.png" alt="" />
+          <div>
+            <h1>Tintwise</h1>
+            <p>Paint-by-numbers generator</p>
+          </div>
+        </header>
+
+        <label class="dropzone" id="dropzone">
+          <input type="file" id="file" accept="image/*" hidden />
+          <img id="thumb" alt="" hidden />
+          <span id="dropText">Drop an image here<br />or click to choose one</span>
+        </label>
+        <button class="link" id="example">Try the example picture</button>
+
+        <section>
+          <h2>Motif</h2>
+          <div class="row">
+            <span>Final size</span>
+            <select id="format"></select>
+          </div>
+          <div class="row custom" id="customRow" hidden>
+            <input id="customW" type="text" inputmode="decimal" value="40" />
+            <span class="times">×</span>
+            <input id="customH" type="text" inputmode="decimal" value="50" />
+            <div class="seg small" id="unit">
+              <button data-v="cm" class="on">cm</button><button data-v="in">in</button>
+            </div>
+          </div>
+          <div class="seg" id="orientation">
+            <button data-v="auto" class="on">Auto</button><button data-v="portrait">Portrait</button><button data-v="landscape">Landscape</button>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="crop" checked />
+            <span class="track"></span>
+            <span>Crop to fill the format</span>
+          </label>
+          <p class="hint">On: the motif fills the format exactly, cropped around the image focus. Off: the whole image is kept.</p>
+          <p class="info" id="sizeInfo"></p>
+        </section>
+
+        <div id="sliders"></div>
+
+        <div class="actions">
+          <button id="save" class="primary" disabled>Save PDF …</button>
+          <button id="reset" class="secondary">Reset to defaults</button>
+          <div class="seg" id="theme">
+            <button data-v="light">Light</button><button data-v="system" class="on">System</button><button data-v="dark">Dark</button>
+          </div>
+          <p class="hint">Everything runs locally in your browser – your picture is not uploaded.</p>
+          <p class="hint"><a href="https://github.com/Hossiphi/Tintwise" target="_blank" rel="noopener">Source on GitHub</a></p>
+        </div>
+      </aside>
+
+      <main>
+        <div class="topbar">
+          <div class="seg tabs" id="tabs"></div>
+          <span class="info" id="info"></span>
+        </div>
+        <div class="stage" id="stage">
+          <canvas id="view"></canvas>
+          <div class="palette-view" id="paletteView" hidden></div>
+          <div class="empty" id="empty">Drop an image here</div>
+          <div class="overlay" id="overlay" hidden>
+            <div class="card">
+              <svg class="spinner" viewBox="0 0 50 50"><circle class="bg" cx="25" cy="25" r="20" /><circle class="fg" cx="25" cy="25" r="20" /></svg>
+              <div class="pct" id="pct">0%</div>
+              <div class="step" id="step"></div>
+            </div>
+          </div>
+        </div>
+        <footer class="status" id="status"></footer>
+      </main>
+    </div>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

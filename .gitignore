@@ -1,9 +1,8 @@
+node_modules/
+dist/
+.claude/
 __pycache__/
 *.pyc
-.venv/
-venv/
-output/
-.claude/
 
 # input pictures stay local – only the example picture is part of the repository
 input/*

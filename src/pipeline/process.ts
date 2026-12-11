@@ -1,0 +1,190 @@
+// The complete pipeline: picture in, template (label map, palette, numbers, outlines, recipes) out.
+
+import type { RGBImage, Result, Settings } from "./types";
+import { deltaEMatrix, imageToLab, labToRgb } from "./color";
+import { colorOutlines } from "./contours";
+import { edt } from "./edt";
+import { focusMap } from "./focus";
+import { bilateral, median3, resize } from "./image";
+import { nearestCenter, rng, weightedKmeans } from "./kmeans";
+import { finalFormat, motifSize, tilePlan } from "./layout";
+import { mixingRecipes } from "./mixing";
+import { placeNumbers } from "./numbers";
+import { colorStats, mergePalette, sortPalette } from "./palette";
+import {
+  DETAIL_MIN_MM2, DETAIL_MIN_WIDTH_MM, protectDetails, removeSmallRegions, restoreSeparations, smoothEdges,
+} from "./regions";
+
+export type Progress = (fraction: number, text: string) => void;
+
+/** Crop box (x0, y0, x1, y1) with the given aspect ratio, centered on the image focus as far
+ *  as possible – so the motif fills the format like a canvas. */
+function focusCrop(rgb: Float32Array, w: number, h: number, aspect: number): [number, number, number, number] {
+  let cw: number, ch: number;
+  if (w / h > aspect) { cw = Math.max(1, Math.round(h * aspect)); ch = h; }
+  else { cw = w; ch = Math.max(1, Math.round(w / aspect)); }
+  if (cw === w && ch === h) return [0, 0, w, h];
+  const sal = focusMap(rgb, w, h);
+  let sx = 0, sy = 0, s = 0;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const v = sal[y * w + x] ** 2 + 1e-6;
+    sx += v * x; sy += v * y; s += v;
+  }
+  const x0 = Math.min(w - cw, Math.max(0, Math.round(sx / s - cw / 2)));
+  const y0 = Math.min(h - ch, Math.max(0, Math.round(sy / s - ch / 2)));
+  return [x0, y0, x0 + cw, y0 + ch];
+}
+
+function cropImage(img: RGBImage, box: [number, number, number, number]): RGBImage {
+  const [x0, y0, x1, y1] = box, w = x1 - x0, h = y1 - y0;
+  const data = new Float32Array(w * h * 3);
+  for (let y = 0; y < h; y++) data.set(img.data.subarray(3 * ((y + y0) * img.w + x0), 3 * ((y + y0) * img.w + x1)), 3 * y * w);
+  return { w, h, data };
+}
+
+export function processImage(input: RGBImage, st: Settings, name: string, progress: Progress = () => {}): Result {
+  const t0 = performance.now();
+  const W0 = input.w, H0 = input.h;
+  const { fw, fh, label } = finalFormat(st, W0, H0);
+  progress(0.02, "Preparing image");
+
+  // crop around the focus so the motif fills the format exactly
+  let cropBox: [number, number, number, number] = [0, 0, W0, H0];
+  if (st.crop) {
+    const sc = Math.min(1, 600 / Math.max(W0, H0));
+    const sw = Math.max(1, Math.round(W0 * sc)), sh = Math.max(1, Math.round(H0 * sc));
+    const small = resize(input.data, W0, H0, 3, sw, sh);
+    const [a, b, c, d] = focusCrop(small, sw, sh, fw / fh);
+    cropBox = [Math.round(a / sc), Math.round(b / sc), Math.min(W0, Math.round(c / sc)), Math.min(H0, Math.round(d / sc))];
+  }
+  const img = cropImage(input, cropBox);
+  const ms = motifSize(label, fw, fh, img.w, img.h);
+  const plan = tilePlan(ms.dw, ms.dh, st.printerMargin);
+  const k = Math.round(st.colors);
+
+  // working resolution: about 4 px/mm, limited for speed
+  const longMm = Math.max(ms.dw, ms.dh);
+  const ppm = Math.min(3000, Math.max(900, longMm * 4)) / longMm;
+  const W = Math.max(2, Math.round(ms.dw * ppm)), H = Math.max(2, Math.round(ms.dh * ppm));
+  const N = W * H;
+  const rgb = resize(img.data, img.w, img.h, 3, W, H);
+
+  // focus map and blend factor (1 = fine treatment in focus, 0 = coarser in the background)
+  const sal = focusMap(rgb, W, H);
+  const strength = Math.min(st.focus, 2) / 2;
+  const t = sal.map((v) => Math.min(1, Math.max(0, 0.5 + strength * (v - 0.5))));
+  progress(0.1, "Edge-preserving smoothing");
+
+  // edge-preserving pre-smoothing, a little stronger in the background
+  const med = median3(rgb, W, H);
+  const fine = bilateral(med, W, H, 22, Math.max(1, 0.35 * ppm));
+  const coarse = bilateral(bilateral(med, W, H, 32, Math.max(1.5, 0.7 * ppm)), W, H, 32, Math.max(1.5, 0.7 * ppm));
+  const smooth = new Float32Array(3 * N);
+  for (let p = 0; p < N; p++) for (let c = 0; c < 3; c++) smooth[3 * p + c] = t[p] * fine[3 * p + c] + (1 - t[p]) * coarse[3 * p + c];
+  const lab = imageToLab(smooth);
+  progress(0.22, "Finding colors");
+
+  // 1) many candidate colors (focus-weighted k-means)
+  const random = rng(42);
+  const nSample = Math.min(N, 50000);
+  const sample = new Float32Array(3 * nSample), weights = new Float64Array(nSample);
+  for (let i = 0; i < nSample; i++) {
+    const p = nSample === N ? i : Math.floor(random() * N);
+    sample.set(lab.subarray(3 * p, 3 * p + 3), 3 * i);
+    weights[i] = 1 + st.focus * sal[p];
+  }
+  const kCand = 100; // fixed, so that the maximum number of colors does not depend on the request
+  const candidates = weightedKmeans(sample, weights, kCand, 30, 2);
+  const nCand = candidates.length / 3;
+  const Lcand = nearestCenter(lab, candidates, nCand).idx;
+  const candStats = colorStats(Lcand, nCand, sal, st.focus);
+  progress(0.35, "Merging colors and smoothing regions");
+
+  const minAreaPx = st.minArea * ppm * ppm;
+  const minRadiusPx = 0.5 * st.minWidth * ppm;
+  const detailMinPx = DETAIL_MIN_MM2 * ppm * ppm;
+  let separatedTotal = 0;
+
+  const cleanUp = (L0in: Int32Array, centers: Float32Array): Int32Array => {
+    const n = centers.length / 3;
+    const dE = deltaEMatrix(centers, n);
+    // protect high-contrast tiny details (mouth, nostril, ...) from smoothing / minimum size
+    let protect = protectDetails(L0in, W, H, dE, n, sal, minAreaPx, minRadiusPx, detailMinPx,
+      0.5 * DETAIL_MIN_WIDTH_MM * ppm, st.detailContrast);
+    let L0 = L0in;
+    if (protect.some((v) => v)) {
+      // widen details by 1 px: otherwise too fine to paint and for the outline
+      const rim = new Uint8Array(N);
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        const p = y * W + x;
+        if (protect[p]) continue;
+        for (let dy = -1; dy <= 1 && !rim[p]; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const xx = x + dx, yy = y + dy;
+          if (xx >= 0 && yy >= 0 && xx < W && yy < H && protect[yy * W + xx]) { rim[p] = 1; break; }
+        }
+      }
+      const { nearest } = edt(protect, W, H);
+      L0 = L0in.slice();
+      const grown = protect.slice();
+      for (let p = 0; p < N; p++) if (rim[p]) { L0[p] = L0in[nearest[p]]; grown[p] = 1; }
+      protect = grown;
+    }
+    let L = smoothEdges(L0, W, H, n, 0.45 * ppm, 0.8 * ppm, t, protect);
+    L = removeSmallRegions(L, W, H, sal, minAreaPx, minRadiusPx, st.focus, protect);
+    L = smoothEdges(L, W, H, n, 0.25 * ppm, 0.45 * ppm, t, protect);
+    L = removeSmallRegions(L, W, H, sal, minAreaPx, minRadiusPx, st.focus, protect);
+    // very light final smoothing (also for the staircase edges of protected details)
+    L = smoothEdges(L, W, H, n, 0.12 * ppm, 0.12 * ppm, t);
+    // separate same-colored sections again that were separate in the original
+    const r = restoreSeparations(L, L0, W, H, dE, n, minAreaPx, st.detailContrast);
+    separatedTotal = r.separated;
+    return r.L;
+  };
+
+  // 2) merge nuances and clean up; if colors vanish (only in too small regions), retry with a
+  //    slightly higher target – unless the image does not offer more colors
+  let target = k, used = 0;
+  let L: Int32Array = new Int32Array(0), centers: Float32Array = new Float32Array(0);
+  for (let attempt = 0; attempt < 4; attempt++) {
+    if (attempt) progress(Math.min(0.75, 0.35 + 0.15 * attempt), "Refining regions");
+    const m = mergePalette(candidates, candStats, target, st.minColorDistance, st.focus);
+    centers = m.centers;
+    L = cleanUp(Int32Array.from(Lcand, (c) => m.mapping[c]), centers);
+    used = new Set(L).size;
+    if (used >= k || m.reason === "distance") break;
+    target += k - used;
+  }
+  if (used > k) {
+    const m = mergePalette(centers, colorStats(L, centers.length / 3, sal, st.focus), k, st.minColorDistance, st.focus);
+    centers = m.centers;
+    L = Int32Array.from(L, (c) => m.mapping[c]);
+  }
+
+  // sort and renumber the palette
+  const usedColors = [...new Set(L)];
+  const order = sortPalette(centers, usedColors);
+  const renumber = new Int32Array(centers.length / 3);
+  order.forEach((c, i) => (renumber[c] = i));
+  L = L.map((c) => renumber[c]);
+  const kFinal = order.length;
+  const paletteLab = new Float32Array(3 * kFinal);
+  order.forEach((c, i) => paletteLab.set(centers.subarray(3 * c, 3 * c + 3), 3 * i));
+  const paletteRgb = order.map((_, i) => labToRgb(paletteLab[3 * i], paletteLab[3 * i + 1], paletteLab[3 * i + 2]));
+  const note = kFinal < k
+    ? `At this size the image only has ${kFinal} distinguishable colors (color distance ≥ ${st.minColorDistance} ΔE2000, paintable region size).`
+    : "";
+  progress(0.8, "Placing numbers");
+
+  const { numbers, nRegions } = placeNumbers(L, W, H, ppm, 3.5, 9);
+  const nLeaders = numbers.filter((n) => n.anchor).length;
+  progress(0.88, "Computing mixing recipes");
+  const recipes = mixingRecipes(paletteLab);
+  progress(0.95, "Tracing outlines");
+  const outlines = colorOutlines(L, W, H, kFinal, Math.max(1, 0.25 * ppm));
+  void separatedTotal;
+
+  return {
+    name, settings: st, motif: ms, plan, cropBox, W, H, ppm, L, saliency: sal, paletteLab, paletteRgb,
+    numbers, nRegions, nLeaders, recipes, outlines, note, duration: (performance.now() - t0) / 1000,
+  };
+}
