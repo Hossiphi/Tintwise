@@ -44,13 +44,13 @@ export function connectedRegions(L: Int32Array, w: number, h: number): Regions {
   return { reg, n, colorOf: Int32Array.from(colors), area: Int32Array.from(areas), box: Int32Array.from(boxes) };
 }
 
-/** Distance of every pixel to the nearest region border (or image border). */
-export function innerDistance(L: Int32Array, w: number, h: number): Float32Array {
+/** Distance of every pixel to the nearest region border (or image border, or blocked pixel). */
+export function innerDistance(L: Int32Array, w: number, h: number, blocked?: Uint8Array): Float32Array {
   const edge = new Uint8Array(w * h);
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       const p = y * w + x;
-      if (x === 0 || y === 0 || x === w - 1 || y === h - 1) { edge[p] = 1; continue; }
+      if (x === 0 || y === 0 || x === w - 1 || y === h - 1 || (blocked && blocked[p])) { edge[p] = 1; continue; }
       const c = L[p];
       if (L[p - 1] !== c || L[p + 1] !== c || L[p - w] !== c || L[p + w] !== c) edge[p] = 1;
     }

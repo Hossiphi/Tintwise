@@ -1,8 +1,9 @@
 // The complete pipeline: picture in, template (label map, palette, numbers, outlines, recipes) out.
 
 import type { RGBImage, Result, Settings } from "./types";
-import { deltaEMatrix, imageToLab, labToRgb } from "./color";
-import { colorOutlines } from "./contours";
+import { deltaEMatrix, imageToLab, labToRgb, rgbToLab } from "./color";
+import { colorOutlines, maskContours } from "./contours";
+import { detectOutlines, dilate, removeOutlines, type OutlineDetection } from "./outlines";
 import { edt } from "./edt";
 import { focusMap } from "./focus";
 import { bilateral, median3, resize } from "./image";
@@ -73,10 +74,19 @@ export function processImage(input: RGBImage, st: Settings, name: string, progre
   const sal = focusMap(rgb, W, H);
   const strength = Math.min(st.focus, 2) / 2;
   const t = sal.map((v) => Math.min(1, Math.max(0, 0.5 + strength * (v - 0.5))));
+  // outlines already drawn in the picture are reused as template lines: they are removed before
+  // the color analysis, so the neighboring regions meet in the middle of each line
+  let outlines: OutlineDetection | null = null;
+  let rgbColors = rgb;
+  if (st.detectOutlines) {
+    progress(0.06, "Looking for outlines");
+    const d = detectOutlines(rgb, W, H, ppm);
+    if (d.used) { outlines = d; rgbColors = removeOutlines(rgb, d.mask, W, H); }
+  }
   progress(0.1, "Edge-preserving smoothing");
 
   // edge-preserving pre-smoothing, a little stronger in the background
-  const med = median3(rgb, W, H);
+  const med = median3(rgbColors, W, H);
   const fine = bilateral(med, W, H, 22, Math.max(1, 0.35 * ppm));
   const coarse = bilateral(bilateral(med, W, H, 32, Math.max(1.5, 0.7 * ppm)), W, H, 32, Math.max(1.5, 0.7 * ppm));
   const smooth = new Float32Array(3 * N);
@@ -176,16 +186,19 @@ export function processImage(input: RGBImage, st: Settings, name: string, progre
     : "";
   progress(0.8, "Placing numbers");
 
-  const { numbers, nRegions } = placeNumbers(L, W, H, ppm, 3.5, 9);
+  const { numbers, nRegions } = placeNumbers(L, W, H, ppm, 3.5, 9, outlines ? dilate(outlines.mask, W, H) : undefined);
   const nLeaders = numbers.filter((n) => n.anchor).length;
   progress(0.88, "Computing mixing recipes");
   const recipes = mixingRecipes(paletteLab);
+  const lineRecipe = outlines ? mixingRecipes(Float32Array.from(rgbToLab(...outlines.color)))[0] : null;
   progress(0.95, "Tracing outlines");
-  const outlines = colorOutlines(L, W, H, kFinal, Math.max(1, 0.25 * ppm * Math.sqrt(Math.max(st.smoothing, 0.25))));
+  const colorOutlinesResult = colorOutlines(L, W, H, kFinal, Math.max(1, 0.25 * ppm * Math.sqrt(Math.max(st.smoothing, 0.25))));
   void separatedTotal;
+  const lineShapes = outlines ? maskContours(outlines.mask, W, H, Math.max(0.8, 0.15 * ppm * Math.sqrt(Math.max(st.smoothing, 0.25)))) : [];
 
   return {
     name, settings: st, motif: ms, plan, cropBox, W, H, ppm, L, saliency: sal, paletteLab, paletteRgb,
-    numbers, nRegions, nLeaders, recipes, outlines, note, duration: (performance.now() - t0) / 1000,
+    numbers, nRegions, nLeaders, recipes, outlines: colorOutlinesResult, outlinesUsed: !!outlines, lineShapes,
+    lineRgb: outlines ? outlines.color : null, lineRecipe, note, duration: (performance.now() - t0) / 1000,
   };
 }

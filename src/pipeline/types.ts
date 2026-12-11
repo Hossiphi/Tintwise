@@ -18,12 +18,13 @@ export interface Settings {
   smoothing: number;           // factor for smoothing the region borders (1 = normal)
   numbers: boolean;            // false = coloring page without numbers (only affects drawing)
   lineWidth: number;           // outline width in mm (only affects drawing)
+  detectOutlines: boolean;     // reuse outlines already drawn in the picture (line art)
 }
 
 export const DEFAULT_SETTINGS: Settings = {
   format: "A4", size: "", colors: 20, orientation: "auto", focus: 1.5, minColorDistance: 5,
   detailContrast: 12, minArea: 5, minWidth: 1.6, printerMargin: 5, crop: true, cropCenter: null,
-  smoothing: 1, numbers: true, lineWidth: 0.12,
+  smoothing: 1, numbers: true, lineWidth: 0.12, detectOutlines: true,
 };
 
 /** Defaults that change with the template type: a coloring page gets thicker, clearly smoother
@@ -72,6 +73,10 @@ export interface Result {
   nLeaders: number;
   recipes: Recipe[];
   outlines: ColorOutline[];
+  outlinesUsed: boolean;                     // outlines of the picture were detected and reused
+  lineShapes: Float32Array[];                // their shapes (closed loops, filled even-odd)
+  lineRgb: [number, number, number] | null;  // their color
+  lineRecipe: Recipe | null;                 // mixing recipe for their color
   note: string;
   duration: number;
 }

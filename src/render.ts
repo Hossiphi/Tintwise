@@ -5,6 +5,7 @@ import { labelRadiusPx, PT_PER_MM } from "./pipeline/numbers";
 
 export const LINE_COLOR = "#7f7f7f";        // light enough to disappear under paint
 export const COLORING_LINE_COLOR = "#4d4d4d"; // coloring pages: darker lines
+export const REUSED_LINE_COLOR = "#8f8f8f";   // reused outlines of the picture in paint-by-numbers templates
 export const NUMBER_COLOR = "#5a5a5a";
 
 const css = (c: [number, number, number]) =>
@@ -36,6 +37,13 @@ export function drawPainted(ctx: CanvasRenderingContext2D, res: Result, scale: n
     ctx.fillStyle = css(res.paletteRgb[o.color]);
     ctx.fill(path, "evenodd");
   }
+  // reused outlines of the picture in their own color
+  if (res.lineShapes.length && res.lineRgb) {
+    const path = new Path2D();
+    for (const loop of res.lineShapes) path.addPath(loopPath(loop, scale));
+    ctx.fillStyle = css(res.lineRgb);
+    ctx.fill(path, "evenodd");
+  }
 }
 
 /** Template: outlines and (optionally) numbers. `scale` = canvas pixels per template pixel. */
@@ -51,6 +59,13 @@ export function drawTemplate(ctx: CanvasRenderingContext2D, res: Result, scale: 
   for (const o of res.outlines) for (const loop of o.loops) path.addPath(loopPath(loop, scale));
   ctx.stroke(path);
   ctx.strokeRect(0, 0, res.W * scale, res.H * scale);
+  // reused outlines of the picture, printed with their original shape and width
+  if (res.lineShapes.length) {
+    const lines = new Path2D();
+    for (const loop of res.lineShapes) lines.addPath(loopPath(loop, scale));
+    ctx.fillStyle = style.numbers ? REUSED_LINE_COLOR : COLORING_LINE_COLOR;
+    ctx.fill(lines, "evenodd");
+  }
   if (!style.numbers) return;
   ctx.fillStyle = NUMBER_COLOR;
   ctx.strokeStyle = NUMBER_COLOR;

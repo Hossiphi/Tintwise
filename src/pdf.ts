@@ -15,6 +15,7 @@ const HEADER_NAMES: Record<string, string[]> = {
 };
 const LINE_RGB: [number, number, number] = [127, 127, 127];          // disappears under paint
 const COLORING_LINE_RGB: [number, number, number] = [77, 77, 77];    // coloring pages: darker
+const REUSED_LINE_RGB: [number, number, number] = [143, 143, 143];   // reused outlines of the picture
 const NUMBER_RGB: [number, number, number] = [90, 90, 90];
 const ptToMm = (pt: number) => pt / PT_PER_MM;
 const to255 = (c: [number, number, number]): [number, number, number] => [c[0] * 255, c[1] * 255, c[2] * 255];
@@ -90,6 +91,24 @@ function drawTemplate(doc: jsPDF, res: Result, style: TemplateStyle, win: [numbe
     }
   }
   doc.rect(X(0), Y(0), res.W * mmPerPx, res.H * mmPerPx, "S");
+  // reused outlines of the picture, printed with their original shape and width
+  if (res.lineShapes.length) {
+    doc.setFillColor(...(style.numbers ? REUSED_LINE_RGB : COLORING_LINE_RGB));
+    let any = false;
+    for (const loop of res.lineShapes) {
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (let i = 0; i < loop.length; i += 2) {
+        if (loop[i] < minX) minX = loop[i]; if (loop[i] > maxX) maxX = loop[i];
+        if (loop[i + 1] < minY) minY = loop[i + 1]; if (loop[i + 1] > maxY) maxY = loop[i + 1];
+      }
+      if (maxX < x0 || minX > x1 || maxY < y0 || minY > y1) continue;
+      doc.moveTo(X(loop[0]), Y(loop[1]));
+      for (let i = 2; i < loop.length; i += 2) doc.lineTo(X(loop[i]), Y(loop[i + 1]));
+      doc.close();
+      any = true;
+    }
+    if (any) doc.fillEvenOdd();
+  }
   if (!style.numbers) { doc.restoreGraphicsState(); return; }
   doc.setFont("helvetica", "normal");
   doc.setTextColor(...NUMBER_RGB);
@@ -126,7 +145,10 @@ function palettePages(doc: jsPDF, res: Result, title: string): void {
   const m = res.settings.printerMargin;
   const [pw, ph] = paperSize(false);
   const r = m + 5, footerH = 6;
-  const k = res.paletteRgb.length;
+  // one row per palette color, plus the color of the reused outlines of the picture
+  const entries = res.paletteRgb.map((rgb, i) => ({ label: String(i + 1), rgb, recipe: res.recipes[i] }));
+  if (res.lineRgb && res.lineRecipe) entries.push({ label: "Lines", rgb: res.lineRgb, recipe: res.lineRecipe });
+  const k = entries.length;
   const titleH = 29, headH = 11;
   const avail = ph - r - titleH - headH - r - footerH;
   let perPage = Math.max(1, Math.floor(avail / 5.6));
@@ -183,7 +205,7 @@ function palettePages(doc: jsPDF, res: Result, title: string): void {
     rows.forEach((i, ri) => {
       const yt = yTab + ri * rh, ym = yt + rh / 2, sh = rh * 0.76;
       if (ri % 2 === 1) { doc.setFillColor(240, 240, 240); doc.rect(r, yt, tw, rh, "F"); }
-      const color = res.paletteRgb[i];
+      const color = entries[i].rgb;
       doc.setDrawColor(85, 85, 85);
       doc.setLineWidth(0.14);
       doc.setFillColor(...to255(color));
@@ -192,8 +214,10 @@ function palettePages(doc: jsPDF, res: Result, title: string): void {
       doc.setFont("helvetica", "bold");
       doc.setFontSize(fs);
       doc.setTextColor(...(light ? [0, 0, 0] as [number, number, number] : [255, 255, 255] as [number, number, number]));
-      doc.text(String(i + 1), r + wNr / 2, ym, { align: "center", baseline: "middle" });
-      const rec = res.recipes[i];
+      doc.setFontSize(entries[i].label === "Lines" ? fs * 0.85 : fs);
+      doc.text(entries[i].label, r + wNr / 2, ym, { align: "center", baseline: "middle" });
+      doc.setFontSize(fs);
+      const rec = entries[i].recipe;
       doc.setFillColor(...to255(rec.rgb));
       doc.rect(r + wNr + 0.6, ym - sh / 2, wMix - 1.2, sh, "FD");
       doc.setFont("helvetica", "normal");

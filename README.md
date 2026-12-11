@@ -37,6 +37,8 @@ fit into the printable area of an A4 sheet, the template is printed on two pages
   centered on its sheet, so printers with larger margins cut evenly on all sides.
 - **Paint by numbers or coloring page.** Switch to *Without numbers* to get a coloring page with
   thicker, smoother lines. Line width and line smoothing are adjustable.
+- **Reuses drawn outlines.** Comics, cartoons and line art keep their own lines: they are
+  detected and printed with their original shape and width instead of becoming narrow regions.
 - **Choose the crop yourself.** Drag the crop frame over the original picture; by default it is
   placed around the detected image focus.
 - **Smart color reduction.** Nuances that are hard to tell apart are merged first. Tintwise
@@ -88,10 +90,10 @@ The recipes come from a simulation and are guide values, so test-mix a small amo
    **Try the example picture**.
 3. Choose *With numbers* (paint by numbers) or *Without numbers* (coloring page), the final
    size – a DIN format or *Custom size* in cm or inches – and the orientation, then adjust the
-   sliders. In the *Original* view you can drag the crop frame to choose the part of the picture
+   sliders. In the *Original Image* view you can drag the crop frame to choose the part of the picture
    (double-click it for the automatic crop again). Hover over a setting to see what it does. The preview recomputes after
-   every change, which takes a few seconds. Switch between *Original* (crop area marked),
-   *Focus*, *Template*, *Palette* and *Example* at the top.
+   every change, which takes a few seconds. Switch between *Original Image* (crop area marked),
+   *Focus Map*, *Template*, *Color Palette* and *Colored Template* at the top.
 4. Click **Save PDF …**. In Chrome and Edge you choose folder and file name, other browsers
    download the file.
 5. Print at **100 % / actual size**, not "fit to page", so the motif keeps its exact size.
@@ -106,6 +108,13 @@ with the defaults (motif A4, 20 colors) and change one setting at a time.
 *Without numbers* gives a coloring page: no numbers and darker lines. Switching sets suitable
 defaults – without numbers the lines get thicker and clearly smoother, and only 10 colors are
 used. You can still change everything afterwards.
+
+**Reuse drawn outlines.** If the picture already has drawn outlines (comics, cartoons, line art),
+Tintwise detects them and uses them as the template lines: the regions meet in the middle of each
+line, and the lines are printed with their original shape and width instead of becoming narrow
+regions with numbers of their own. Their color appears as *Lines* in the palette. Photos and flat
+illustrations without outlines are left unchanged. Switch it off if thin dark details are wrongly
+treated as lines.
 
 **Line width** (mm) – the width of the outlines in the PDF and the preview; changes are shown
 immediately, without recomputing.
@@ -126,7 +135,7 @@ split across several pages.
 *Portrait* and *Landscape* turn the final format accordingly.
 
 **Crop to fill the format.** On: the picture is cropped so that it fills the format exactly, like a
-canvas – automatically around the image focus, or wherever you drag the frame in the *Original*
+canvas – automatically around the image focus, or wherever you drag the frame in the *Original Image*
 view (double-click the frame for the automatic crop again). Off: the whole picture is kept and fitted into the format – the
 motif gets smaller when the aspect ratios differ.
 
@@ -147,7 +156,7 @@ most. All three examples ask for 50 colors.
 
 <img src="docs/options/min_color_distance.png" width="760">
 
-**Focus weighting** – how much the subject of the picture (see the *Focus* view) is preferred
+**Focus weighting** – how much the subject of the picture (see the *Focus Map*) is preferred
 when colors are chosen. The examples use 8 colors, where the difference is easiest to see in the
 background.
 ◀ 0 treats every part of the picture the same ·

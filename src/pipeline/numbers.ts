@@ -17,9 +17,9 @@ export function labelRadiusPx(fsPt: number, digits: number, ppm: number): number
 }
 
 export function placeNumbers(L: Int32Array, w: number, h: number, ppm: number, minPt: number, maxPt: number,
-  leaderPt = 4.5, spacingMm = 45, maxPerRegion = 6): { numbers: NumberLabel[]; nRegions: number } {
+  blocked?: Uint8Array, leaderPt = 4.5, spacingMm = 45, maxPerRegion = 6): { numbers: NumberLabel[]; nRegions: number } {
   const R = connectedRegions(L, w, h);
-  const dist = innerDistance(L, w, h);
+  const dist = innerDistance(L, w, h, blocked); // numbers keep clear of reused outlines
   const spacingPx = spacingMm * ppm;
   const occupied = new Uint8Array(w * h);
   const numbers: NumberLabel[] = [];

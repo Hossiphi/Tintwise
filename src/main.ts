@@ -37,6 +37,10 @@ const TIPS: Record<string, { title: string; text: string; left?: string; right?:
     title: "With / without numbers",
     text: "<b>With numbers:</b> a classic paint-by-numbers template. <b>Without numbers:</b> a coloring page – no numbers, darker lines. Switching sets suitable defaults: without numbers the lines get thicker and clearly smoother and only 10 colors are used (you can still change everything).",
   },
+  outlines: {
+    title: "Reuse drawn outlines",
+    text: "If the picture already has drawn outlines (comics, cartoons, line art), Tintwise detects them and uses them as the template lines: the regions meet in the middle of each line, and the lines are printed with their original shape and width instead of becoming narrow regions of their own. Their color appears as <i>Lines</i> in the palette. Switch it off for photos or if thin dark details are wrongly treated as lines.",
+  },
   lineWidth: {
     title: "Line width",
     text: "The width of the outlines in the PDF and the preview. Changes are shown immediately, without recomputing.",
@@ -59,7 +63,7 @@ const TIPS: Record<string, { title: string; text: string; left?: string; right?:
   },
   crop: {
     title: "Crop to fill the format",
-    text: "<b>On:</b> the picture is cropped so that it fills the format exactly, like a canvas – automatically around the image focus, or wherever you drag the frame in the <i>Original</i> view (double-click the frame for automatic again). <b>Off:</b> the whole picture is kept and fitted into the format – the motif gets smaller when the aspect ratios differ.",
+    text: "<b>On:</b> the picture is cropped so that it fills the format exactly, like a canvas – automatically around the image focus, or wherever you drag the frame in the <i>Original Image</i> view (double-click the frame for automatic again). <b>Off:</b> the whole picture is kept and fitted into the format – the motif gets smaller when the aspect ratios differ.",
   },
   colors: {
     title: "Number of colors",
@@ -75,7 +79,7 @@ const TIPS: Record<string, { title: string; text: string; left?: string; right?:
   },
   focus: {
     title: "Focus weighting",
-    text: "How much the subject of the picture (see the <i>Focus</i> view) is preferred when colors are chosen.",
+    text: "How much the subject of the picture (see the <i>Focus Map</i>) is preferred when colors are chosen.",
     left: "0 = every part of the picture is treated the same",
     right: "more shades for the subject, the background is simplified a little more",
   },
@@ -105,6 +109,10 @@ const TIPS: Record<string, { title: string; text: string; left?: string; right?:
   },
 };
 const PREVIEW_PX = 1800;
+/** Names of the preview tabs. */
+const V = {
+  original: "Original Image", focus: "Focus Map", template: "Template", palette: "Color Palette", colored: "Colored Template",
+};
 const MAX_INPUT_PX = 4000;
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -114,7 +122,7 @@ let imageName = "";
 let original: HTMLCanvasElement | null = null;
 let result: Result | null = null;
 let views: Record<string, HTMLCanvasElement | "palette"> = {};
-let view = "Original";
+let view = V.original;
 let worker: Worker | null = null;
 let timer = 0;
 let running = false;
@@ -155,6 +163,7 @@ function setupControls(): void {
     changed();
   });
   $<HTMLInputElement>("crop").onchange = changed;
+  $<HTMLInputElement>("detectOutlines").onchange = changed;
   segmented("theme", (v) => {
     if (v === "system") delete document.documentElement.dataset.theme;
     else document.documentElement.dataset.theme = v;
@@ -191,6 +200,7 @@ function setupControls(): void {
     clickSeg("sizeMode", "din");
     clickSeg("orientation", "auto");
     $<HTMLInputElement>("crop").checked = true;
+    $<HTMLInputElement>("detectOutlines").checked = true;
     for (const g of SLIDERS) for (const [key, , , , , fmt] of g.items) {
       $<HTMLInputElement>(key).value = String(settings[key]);
       $(`${key}-val`).textContent = fmt(settings[key]);
@@ -253,6 +263,7 @@ function readSettings(): boolean {
   settings.orientation = segValue("orientation") as Settings["orientation"];
   settings.crop = $<HTMLInputElement>("crop").checked;
   settings.numbers = segValue("numbersMode") === "numbers";
+  settings.detectOutlines = $<HTMLInputElement>("detectOutlines").checked;
   for (const g of SLIDERS) for (const [key] of g.items) settings[key] = parseFloat($<HTMLInputElement>(key).value);
   const wEl = $<HTMLInputElement>("customW"), hEl = $<HTMLInputElement>("customH");
   if (custom) {
@@ -342,8 +353,8 @@ async function loadFile(file: File): Promise<void> {
   result = null;
   settings.cropCenter = null;
   autoCenter = null;
-  views = { Original: c };
-  setViews("Original");
+  views = { [V.original]: c };
+  setViews(V.original);
   readSettings();
   showSize(true);
   start();
@@ -381,18 +392,20 @@ function done(res: Result): void {
   busy(0.93, "Drawing preview");
   setTimeout(() => {
     views = {
-      Original: original!,
-      Focus: focusCanvas(res),
-      Template: renderToCanvas(res, "template", PREVIEW_PX, style()),
-      Palette: "palette",
-      Example: renderToCanvas(res, "painted", PREVIEW_PX),
+      [V.original]: original!,
+      [V.focus]: focusCanvas(res),
+      [V.template]: renderToCanvas(res, "template", PREVIEW_PX, style()),
+      [V.palette]: "palette",
+      [V.colored]: renderToCanvas(res, "painted", PREVIEW_PX),
     };
     buildPaletteView(res);
     idle();
-    setViews(views[view] ? view : "Example");
+    setViews(views[view] ? view : V.colored);
     const n = res.plan.tiles.length;
-    $("info").textContent = `${res.paletteRgb.length} colors · ${res.nRegions} regions · ${n} template page${n > 1 ? "s" : ""}`;
-    setStatus(res.note || `Done in ${res.duration.toFixed(1)} s`);
+    $("info").textContent = `${res.paletteRgb.length} colors · ${res.nRegions} regions · ${n} template page${n > 1 ? "s" : ""}`
+      + (res.outlinesUsed ? " · outlines reused" : "");
+    const outlineNote = res.outlinesUsed ? "Outlines detected in the picture and reused as template lines. " : "";
+    setStatus(outlineNote + (res.note || `Done in ${res.duration.toFixed(1)} s`));
     $<HTMLButtonElement>("save").disabled = false;
   }, 20);
 }
@@ -446,12 +459,12 @@ function draw(): void {
   const s = Math.min((canvas.width - 2 * pad) / v.width, (canvas.height - 2 * pad) / v.height);
   const w = v.width * s, h = v.height * s;
   ctx.imageSmoothingQuality = "high";
-  if (view === "Template") { ctx.shadowColor = "rgba(0,0,0,0.15)"; ctx.shadowBlur = 12 * dpr; }
+  if (view === V.template) { ctx.shadowColor = "rgba(0,0,0,0.15)"; ctx.shadowBlur = 12 * dpr; }
   const ox = (canvas.width - w) / 2, oy = (canvas.height - h) / 2;
   ctx.drawImage(v, ox, oy, w, h);
   ctx.shadowBlur = 0;
   viewMap = { ox, oy, s };
-  if (view === "Original") drawCropFrame(ctx, dpr);
+  if (view === V.original) drawCropFrame(ctx, dpr);
 }
 
 /** Crop frame on the original picture (image pixels), or null if not cropping. */
@@ -506,7 +519,7 @@ function setupCropDrag(): void {
     return [(e.offsetX * dpr - viewMap.ox) / viewMap.s, (e.offsetY * dpr - viewMap.oy) / viewMap.s];
   };
   const inside = (p: [number, number]) => {
-    const b = view === "Original" ? cropFrame() : null;
+    const b = view === V.original ? cropFrame() : null;
     return !!b && p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3] ? b : null;
   };
   canvas.addEventListener("pointerdown", (e) => {
@@ -540,8 +553,8 @@ function setupCropDrag(): void {
 /** Redraws the template preview after a drawing-only change (line width, numbers). */
 function refreshTemplate(): void {
   if (!result) return;
-  views.Template = renderToCanvas(result, "template", PREVIEW_PX, style());
-  if (view === "Template") draw();
+  views[V.template] = renderToCanvas(result, "template", PREVIEW_PX, style());
+  if (view === V.template) draw();
 }
 
 function buildPaletteView(res: Result): void {
@@ -561,7 +574,17 @@ function buildPaletteView(res: Result): void {
     return `<tr><td><div class="swatch" style="background:${hex(c)};color:${light ? "#000" : "#fff"}">${i + 1}</div></td>
       <td><div class="mix" style="background:${hex(rec.rgb)}"></div></td>${cells}</tr>`;
   }).join("");
-  $("paletteView").innerHTML = `<table><thead><tr><th>No.</th><th>Mix</th>${head}</tr></thead><tbody>${rows}</tbody>
+  let lineRow = "";
+  if (res.lineRgb && res.lineRecipe) {
+    const rec = res.lineRecipe;
+    const cells = recipeDisplay(rec.parts).map((e, j) => {
+      const sign = !e || e === "+" ? "" : rec.direction[j] === 1 ? "+" : rec.direction[j] === -1 ? "−" : "";
+      return `<td>${e}${sign}</td>`;
+    }).join("");
+    lineRow = `<tr><td><div class="swatch" style="background:${hex(res.lineRgb)};color:#fff">Lines</div></td>
+      <td><div class="mix" style="background:${hex(rec.rgb)}"></div></td>${cells}</tr>`;
+  }
+  $("paletteView").innerHTML = `<table><thead><tr><th>No.</th><th>Mix</th>${head}</tr></thead><tbody>${rows}${lineRow}</tbody>
     <caption>Liquitex Basics acrylics · numbers = parts by volume · + = a trace · 4+ / 4− = a little more / less than 4 parts ·
     Mix = simulated result of the recipe (guide values – test-mix a small amount first)</caption></table>`;
 }
@@ -613,7 +636,7 @@ setupTooltips();
 setupDrop();
 setupCropDrag();
 new ResizeObserver(draw).observe($("stage"));
-setViews("Original");
+setViews(V.original);
 const params = new URLSearchParams(location.search);
 if (params.has("example")) loadExample();
 if (params.has("test")) {
