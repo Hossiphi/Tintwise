@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+output/
+.claude/
+
+# input pictures stay local – only the example picture is part of the repository
+input/*
+!input/chibi-example.png
