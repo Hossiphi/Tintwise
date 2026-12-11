@@ -4,7 +4,7 @@
 
 <p align="center"><b><a href="https://hossiphi.github.io/Tintwise/">▶ Open Tintwise in your browser</a></b></p>
 
-**Turn any picture into a printable paint-by-numbers template, with mixing recipes for seven acrylic paints.**
+**Turn any picture into a printable paint-by-numbers template or coloring page, with mixing recipes for seven acrylic paints.**
 
 Tintwise reduces an image to a small set of paintable colors, draws smooth numbered outlines,
 and creates a print-ready PDF. The PDF contains the template at actual size, a color palette
@@ -35,6 +35,10 @@ fit into the printable area of an A4 sheet, the template is printed on two pages
   image focus. You can also keep the whole picture instead. If the motif is larger than a sheet
   of A4, the template is split across several pages with overlapping glue strips. Every part is
   centered on its sheet, so printers with larger margins cut evenly on all sides.
+- **Paint by numbers or coloring page.** Switch to *Without numbers* to get a coloring page with
+  thicker, smoother lines. Line width and line smoothing are adjustable.
+- **Choose the crop yourself.** Drag the crop frame over the original picture; by default it is
+  placed around the detected image focus.
 - **Smart color reduction.** Nuances that are hard to tell apart are merged first. Tintwise
   detects the image focus and keeps more nuances there without oversimplifying the background.
   If the image only has *X* distinguishable colors, at most *X* are used.
@@ -82,8 +86,10 @@ The recipes come from a simulation and are guide values, so test-mix a small amo
 1. Open **https://hossiphi.github.io/Tintwise/**.
 2. Drop a picture onto the page or click the drop area to choose one, or click
    **Try the example picture**.
-3. Choose the final size – a DIN format or *Custom size* in cm or inches – and the orientation,
-   then adjust the sliders. Hover over a setting to see what it does. The preview recomputes after
+3. Choose *With numbers* (paint by numbers) or *Without numbers* (coloring page), the final
+   size – a DIN format or *Custom size* in cm or inches – and the orientation, then adjust the
+   sliders. In the *Original* view you can drag the crop frame to choose the part of the picture
+   (double-click it for the automatic crop again). Hover over a setting to see what it does. The preview recomputes after
    every change, which takes a few seconds. Switch between *Original* (crop area marked),
    *Focus*, *Template*, *Palette* and *Example* at the top.
 4. Click **Save PDF …**. In Chrome and Edge you choose folder and file name, other browsers
@@ -96,6 +102,21 @@ In the app, hover over a setting (or its ⓘ) to see the same explanation, inclu
 when you move a slider to the left or to the right. All examples below use the example picture
 with the defaults (motif A4, 20 colors) and change one setting at a time.
 
+**With / without numbers.** *With numbers* gives a classic paint-by-numbers template.
+*Without numbers* gives a coloring page: no numbers and darker lines. Switching sets suitable
+defaults – without numbers the lines get thicker and clearly smoother, and only 10 colors are
+used. You can still change everything afterwards.
+
+**Line width** (mm) – the width of the outlines in the PDF and the preview; changes are shown
+immediately, without recomputing.
+◀ thinner lines disappear under the paint, fine details stay visible ·
+▶ thicker lines give a bolder look, good for coloring pages and children.
+
+**Line smoothing** – how strongly the borders between regions are smoothed. High-contrast
+details are protected either way.
+◀ outlines follow the picture closely, with more corners and small bumps ·
+▶ rounder, calmer outlines; small wiggles and tiny regions disappear.
+
 **Final size.** The size of the finished painting: a DIN format, or *Custom size* to enter
 width × height in cm or inches – canvases often come in non-DIN sizes such as 40 × 50 cm or
 16 × 20 in. Larger sizes give more and finer regions. Printing is always on A4; larger motifs are
@@ -104,8 +125,9 @@ split across several pages.
 **Orientation.** *Auto* follows the picture (a custom size is used exactly as entered).
 *Portrait* and *Landscape* turn the final format accordingly.
 
-**Crop to fill the format.** On: the picture is cropped around its focus so that it fills the
-format exactly, like a canvas. Off: the whole picture is kept and fitted into the format – the
+**Crop to fill the format.** On: the picture is cropped so that it fills the format exactly, like a
+canvas – automatically around the image focus, or wherever you drag the frame in the *Original*
+view (double-click the frame for the automatic crop again). Off: the whole picture is kept and fitted into the format – the
 motif gets smaller when the aspect ratios differ.
 
 <img src="docs/options/crop.png" width="760">

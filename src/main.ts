@@ -1,14 +1,21 @@
 // User interface: load a picture, adjust the settings, live preview, export the PDF.
 
 import "./style.css";
-import { DEFAULT_SETTINGS, type Result, type RGBImage, type Settings, type WorkerResponse } from "./pipeline/types";
-import { DIN_FORMATS, fileLabel, motifSizeFor, parseSize, tilePlan } from "./pipeline/layout";
+import {
+  DEFAULT_SETTINGS, MODE_DEFAULTS, type Result, type RGBImage, type Settings, type TemplateStyle, type WorkerResponse,
+} from "./pipeline/types";
+import { boxAround, cropSize, DIN_FORMATS, fileLabel, finalFormat, motifSizeFor, parseSize, tilePlan } from "./pipeline/layout";
 import { BASE_PAINTS, kmMix, recipeDisplay } from "./pipeline/mixing";
 import { labToRgb } from "./pipeline/color";
-import { focusCanvas, originalWithCrop, renderToCanvas } from "./render";
+import { focusCanvas, renderToCanvas } from "./render";
 
-type Key = "colors" | "minColorDistance" | "focus" | "detailContrast" | "minArea" | "minWidth" | "printerMargin";
-const SLIDERS: { title: string; items: [Key, string, number, number, number, (v: number) => string][] }[] = [
+type Key = "colors" | "minColorDistance" | "focus" | "detailContrast" | "minArea" | "minWidth" | "printerMargin"
+  | "lineWidth" | "smoothing";
+const SLIDERS: { title: string; host?: string; items: [Key, string, number, number, number, (v: number) => string][] }[] = [
+  { title: "Lines", host: "lineSliders", items: [
+    ["lineWidth", "Line width", 0.05, 1, 0.05, (v) => `${v.toFixed(2)} mm`],
+    ["smoothing", "Line smoothing", 0.3, 4, 0.1, (v) => v.toFixed(1)],
+  ] },
   { title: "Colors", items: [
     ["colors", "Number of colors", 2, 50, 1, (v) => v.toFixed(0)],
     ["minColorDistance", "Minimum color distance", 1, 15, 0.5, (v) => `${v.toFixed(1)} ΔE`],
@@ -26,6 +33,22 @@ const SLIDERS: { title: string; items: [Key, string, number, number, number, (v:
 
 /** Explanations shown on mouse-over (same wording as in the README). */
 const TIPS: Record<string, { title: string; text: string; left?: string; right?: string }> = {
+  numbers: {
+    title: "With / without numbers",
+    text: "<b>With numbers:</b> a classic paint-by-numbers template. <b>Without numbers:</b> a coloring page – no numbers, darker lines. Switching sets suitable defaults: without numbers the lines get thicker and clearly smoother and only 10 colors are used (you can still change everything).",
+  },
+  lineWidth: {
+    title: "Line width",
+    text: "The width of the outlines in the PDF and the preview. Changes are shown immediately, without recomputing.",
+    left: "thinner lines – they disappear under the paint, fine details stay visible",
+    right: "thicker lines – a bolder look, good for coloring pages and children",
+  },
+  smoothing: {
+    title: "Line smoothing",
+    text: "How strongly the borders between regions are smoothed. High-contrast details are protected either way.",
+    left: "outlines follow the picture closely – more corners and small bumps",
+    right: "rounder, calmer outlines – small wiggles and tiny regions disappear",
+  },
   size: {
     title: "Final size",
     text: "The size of the finished painting. Choose a DIN format, or <i>Custom size</i> to enter width × height in cm or inches – canvases often come in non-DIN sizes such as 40 × 50 cm or 16 × 20 in. Larger sizes give more and finer regions. Printing is always on A4; larger motifs are split across several pages.",
@@ -36,7 +59,7 @@ const TIPS: Record<string, { title: string; text: string; left?: string; right?:
   },
   crop: {
     title: "Crop to fill the format",
-    text: "<b>On:</b> the picture is cropped around its focus so that it fills the format exactly, like a canvas. <b>Off:</b> the whole picture is kept and fitted into the format – the motif gets smaller when the aspect ratios differ.",
+    text: "<b>On:</b> the picture is cropped so that it fills the format exactly, like a canvas – automatically around the image focus, or wherever you drag the frame in the <i>Original</i> view (double-click the frame for automatic again). <b>Off:</b> the whole picture is kept and fitted into the format – the motif gets smaller when the aspect ratios differ.",
   },
   colors: {
     title: "Number of colors",
@@ -95,6 +118,11 @@ let view = "Original";
 let worker: Worker | null = null;
 let timer = 0;
 let running = false;
+let autoCenter: [number, number] | null = null;               // crop center found automatically (relative)
+let viewMap = { ox: 0, oy: 0, s: 1 };                         // image px -> canvas px of the current view
+let drag: { sx: number; sy: number; cx: number; cy: number } | null = null;
+
+const style = (): TemplateStyle => ({ numbers: settings.numbers, lineWidth: settings.lineWidth });
 
 // ------------------------------------------------------------------ controls
 function setupControls(): void {
@@ -118,6 +146,14 @@ function setupControls(): void {
     changed();
   });
   segmented("orientation", () => changed());
+  segmented("numbersMode", (v) => {
+    // suitable defaults for the template type (can be changed afterwards)
+    const d = v === "numbers" ? MODE_DEFAULTS.numbers : MODE_DEFAULTS.coloring;
+    setSlider("colors", d.colors); setSlider("lineWidth", d.lineWidth); setSlider("smoothing", d.smoothing);
+    readSettings();
+    refreshTemplate();
+    changed();
+  });
   $<HTMLInputElement>("crop").onchange = changed;
   segmented("theme", (v) => {
     if (v === "system") delete document.documentElement.dataset.theme;
@@ -127,10 +163,9 @@ function setupControls(): void {
   const theme = localStorage.getItem("tintwise-theme");
   if (theme) clickSeg("theme", theme);
 
-  const host = $("sliders");
   for (const group of SLIDERS) {
-    const sec = document.createElement("section");
-    sec.innerHTML = `<h2>${group.title}</h2>`;
+    const sec = group.host ? $(group.host) : document.createElement("section");
+    if (!group.host) sec.innerHTML = `<h2>${group.title}</h2>`;
     for (const [key, label, min, max, step, fmt] of group.items) {
       const div = document.createElement("div");
       div.className = "slider";
@@ -141,13 +176,18 @@ function setupControls(): void {
       const input = div.querySelector("input")!;
       const val = div.querySelector(`#${key}-val`)!;
       val.textContent = fmt(settings[key]);
-      input.oninput = () => { val.textContent = fmt(parseFloat(input.value)); changed(); };
+      input.oninput = () => {
+        val.textContent = fmt(parseFloat(input.value));
+        if (key === "lineWidth") { readSettings(); refreshTemplate(); } // drawing only, no recomputation
+        else changed();
+      };
     }
-    host.appendChild(sec);
+    if (!group.host) $("sliders").appendChild(sec);
   }
   $("reset").onclick = () => {
     Object.assign(settings, DEFAULT_SETTINGS);
     select.value = settings.format;
+    clickSeg("numbersMode", "numbers");
     clickSeg("sizeMode", "din");
     clickSeg("orientation", "auto");
     $<HTMLInputElement>("crop").checked = true;
@@ -184,6 +224,12 @@ function setupTooltips(): void {
   document.querySelector(".sidebar")!.addEventListener("scroll", () => (tip.hidden = true));
 }
 
+function setSlider(key: Key, value: number): void {
+  $<HTMLInputElement>(key).value = String(value);
+  const fmt = SLIDERS.flatMap((g) => g.items).find((i) => i[0] === key)![5];
+  $(`${key}-val`).textContent = fmt(value);
+}
+
 function segmented(id: string, onChange: (value: string, previous: string) => void): void {
   const seg = $(id);
   seg.querySelectorAll("button").forEach((b) => (b.onclick = () => {
@@ -206,6 +252,7 @@ function readSettings(): boolean {
   const custom = segValue("sizeMode") === "custom";
   settings.orientation = segValue("orientation") as Settings["orientation"];
   settings.crop = $<HTMLInputElement>("crop").checked;
+  settings.numbers = segValue("numbersMode") === "numbers";
   for (const g of SLIDERS) for (const [key] of g.items) settings[key] = parseFloat($<HTMLInputElement>(key).value);
   const wEl = $<HTMLInputElement>("customW"), hEl = $<HTMLInputElement>("customH");
   if (custom) {
@@ -293,6 +340,8 @@ async function loadFile(file: File): Promise<void> {
   thumb.hidden = false;
   $("dropText").innerHTML = `${escapeHtml(file.name)}<br>${bitmap.width} × ${bitmap.height} px`;
   result = null;
+  settings.cropCenter = null;
+  autoCenter = null;
   views = { Original: c };
   setViews("Original");
   readSettings();
@@ -325,12 +374,16 @@ function start(): void {
 
 function done(res: Result): void {
   result = res;
+  if (!res.settings.cropCenter) {
+    const [x0, y0, x1, y1] = res.cropBox;
+    autoCenter = [(x0 + x1) / 2 / original!.width, (y0 + y1) / 2 / original!.height];
+  }
   busy(0.93, "Drawing preview");
   setTimeout(() => {
     views = {
-      Original: originalWithCrop(original!, res.cropBox),
+      Original: original!,
       Focus: focusCanvas(res),
-      Template: renderToCanvas(res, "template", PREVIEW_PX),
+      Template: renderToCanvas(res, "template", PREVIEW_PX, style()),
       Palette: "palette",
       Example: renderToCanvas(res, "painted", PREVIEW_PX),
     };
@@ -394,7 +447,101 @@ function draw(): void {
   const w = v.width * s, h = v.height * s;
   ctx.imageSmoothingQuality = "high";
   if (view === "Template") { ctx.shadowColor = "rgba(0,0,0,0.15)"; ctx.shadowBlur = 12 * dpr; }
-  ctx.drawImage(v, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
+  const ox = (canvas.width - w) / 2, oy = (canvas.height - h) / 2;
+  ctx.drawImage(v, ox, oy, w, h);
+  ctx.shadowBlur = 0;
+  viewMap = { ox, oy, s };
+  if (view === "Original") drawCropFrame(ctx, dpr);
+}
+
+/** Crop frame on the original picture (image pixels), or null if not cropping. */
+function cropFrame(): [number, number, number, number] | null {
+  if (!image || !settings.crop) return null;
+  let fw: number, fh: number;
+  try { ({ fw, fh } = finalFormat(settings, image.w, image.h)); } catch { return null; }
+  const [cw, ch] = cropSize(image.w, image.h, fw / fh);
+  if (cw === image.w && ch === image.h) return null;
+  const c = settings.cropCenter ?? autoCenter ?? [0.5, 0.5];
+  return boxAround(image.w, image.h, cw, ch, c[0] * image.w, c[1] * image.h);
+}
+
+function drawCropFrame(ctx: CanvasRenderingContext2D, dpr: number): void {
+  const box = cropFrame();
+  if (!box) return;
+  const { ox, oy, s } = viewMap;
+  const [x0, y0, x1, y1] = box.map((v) => v * s);
+  const W = image!.w * s, H = image!.h * s;
+  ctx.fillStyle = "rgba(20, 20, 20, 0.5)";
+  ctx.beginPath();
+  ctx.rect(ox, oy, W, H);
+  ctx.rect(ox + x0, oy + y0, x1 - x0, y1 - y0);
+  ctx.fill("evenodd");
+  ctx.strokeStyle = "white";
+  ctx.lineWidth = 2 * dpr;
+  ctx.strokeRect(ox + x0, oy + y0, x1 - x0, y1 - y0);
+  // corner marks
+  const m = 14 * dpr;
+  ctx.lineWidth = 4 * dpr;
+  for (const [cx, cy, dx, dy] of [[x0, y0, 1, 1], [x1, y0, -1, 1], [x0, y1, 1, -1], [x1, y1, -1, -1]]) {
+    ctx.beginPath();
+    ctx.moveTo(ox + cx + dx * m, oy + cy); ctx.lineTo(ox + cx, oy + cy); ctx.lineTo(ox + cx, oy + cy + dy * m);
+    ctx.stroke();
+  }
+  const label = settings.cropCenter ? "Drag the frame to move the crop · double-click: automatic" : "Automatic crop around the focus · drag the frame to move it";
+  ctx.font = `${13 * dpr}px "Segoe UI", system-ui, sans-serif`;
+  const tw = ctx.measureText(label).width + 20 * dpr;
+  ctx.fillStyle = "rgba(0, 0, 0, 0.65)";
+  ctx.fillRect((ctx.canvas.width - tw) / 2, oy + H - 34 * dpr, tw, 26 * dpr);
+  ctx.fillStyle = "white";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(label, ctx.canvas.width / 2, oy + H - 21 * dpr);
+}
+
+/** Drag the crop frame in the Original view; double-click resets it to automatic. */
+function setupCropDrag(): void {
+  const canvas = $<HTMLCanvasElement>("view");
+  const toImage = (e: PointerEvent | MouseEvent): [number, number] => {
+    const dpr = window.devicePixelRatio || 1;
+    return [(e.offsetX * dpr - viewMap.ox) / viewMap.s, (e.offsetY * dpr - viewMap.oy) / viewMap.s];
+  };
+  const inside = (p: [number, number]) => {
+    const b = view === "Original" ? cropFrame() : null;
+    return !!b && p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3] ? b : null;
+  };
+  canvas.addEventListener("pointerdown", (e) => {
+    const p = toImage(e), b = inside(p);
+    if (!b) return;
+    drag = { sx: p[0], sy: p[1], cx: (b[0] + b[2]) / 2, cy: (b[1] + b[3]) / 2 };
+    canvas.setPointerCapture(e.pointerId);
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    const p = toImage(e);
+    if (!drag) { canvas.style.cursor = inside(p) ? "move" : "default"; return; }
+    const b = cropFrame()!;
+    const cw = b[2] - b[0], ch = b[3] - b[1];
+    const box = boxAround(image!.w, image!.h, cw, ch, drag.cx + p[0] - drag.sx, drag.cy + p[1] - drag.sy);
+    settings.cropCenter = [(box[0] + box[2]) / 2 / image!.w, (box[1] + box[3]) / 2 / image!.h];
+    draw();
+  });
+  canvas.addEventListener("pointerup", () => {
+    if (!drag) return;
+    drag = null;
+    changed();
+  });
+  canvas.addEventListener("dblclick", (e) => {
+    if (!inside(toImage(e)) || !settings.cropCenter) return;
+    settings.cropCenter = null;
+    draw();
+    changed();
+  });
+}
+
+/** Redraws the template preview after a drawing-only change (line width, numbers). */
+function refreshTemplate(): void {
+  if (!result) return;
+  views.Template = renderToCanvas(result, "template", PREVIEW_PX, style());
+  if (view === "Template") draw();
 }
 
 function buildPaletteView(res: Result): void {
@@ -423,7 +570,8 @@ function buildPaletteView(res: Result): void {
 async function savePdf(): Promise<void> {
   if (!result || running) return;
   const res = result;
-  const name = `${imageName.replace(/\.[^.]+$/, "")}_${fileLabel(res.motif.format)}_${res.paletteRgb.length}colors.pdf`;
+  const kind = settings.numbers ? `${res.paletteRgb.length}colors` : "coloring-page";
+  const name = `${imageName.replace(/\.[^.]+$/, "")}_${fileLabel(res.motif.format)}_${kind}.pdf`;
   // Chrome/Edge: let the user choose folder and file name; other browsers: normal download
   type SavePicker = (o: object) => Promise<FileSystemFileHandle>;
   const picker = (window as unknown as { showSaveFilePicker?: SavePicker }).showSaveFilePicker;
@@ -440,7 +588,7 @@ async function savePdf(): Promise<void> {
   await new Promise((r) => setTimeout(r, 30));
   try {
     const { buildPdf } = await import("./pdf");
-    const doc = buildPdf(res);
+    const doc = buildPdf(res, style());
     if (handle) {
       const writable = await (handle as unknown as { createWritable: () => Promise<FileSystemWritableFileStream> }).createWritable();
       await writable.write(doc.output("blob"));
@@ -463,6 +611,7 @@ async function savePdf(): Promise<void> {
 setupControls();
 setupTooltips();
 setupDrop();
+setupCropDrag();
 new ResizeObserver(draw).observe($("stage"));
 setViews("Original");
 const params = new URLSearchParams(location.search);
@@ -475,7 +624,7 @@ if (params.has("test")) {
       show: (name: string) => setViews(name),
       pdfBase64: async () => {
         const { buildPdf } = await import("./pdf");
-        return buildPdf(result!).output("datauristring").split(",")[1];
+        return buildPdf(result!, style()).output("datauristring").split(",")[1];
       },
       summary: () => result && { colors: result.paletteRgb.length, regions: result.nRegions, pages: result.plan.tiles.length, duration: result.duration },
     },

@@ -7,7 +7,7 @@ import { edt } from "./edt";
 import { focusMap } from "./focus";
 import { bilateral, median3, resize } from "./image";
 import { nearestCenter, rng, weightedKmeans } from "./kmeans";
-import { finalFormat, motifSize, tilePlan } from "./layout";
+import { boxAround, cropSize, finalFormat, motifSize, tilePlan } from "./layout";
 import { mixingRecipes } from "./mixing";
 import { placeNumbers } from "./numbers";
 import { colorStats, mergePalette, sortPalette } from "./palette";
@@ -20,9 +20,7 @@ export type Progress = (fraction: number, text: string) => void;
 /** Crop box (x0, y0, x1, y1) with the given aspect ratio, centered on the image focus as far
  *  as possible – so the motif fills the format like a canvas. */
 function focusCrop(rgb: Float32Array, w: number, h: number, aspect: number): [number, number, number, number] {
-  let cw: number, ch: number;
-  if (w / h > aspect) { cw = Math.max(1, Math.round(h * aspect)); ch = h; }
-  else { cw = w; ch = Math.max(1, Math.round(w / aspect)); }
+  const [cw, ch] = cropSize(w, h, aspect);
   if (cw === w && ch === h) return [0, 0, w, h];
   const sal = focusMap(rgb, w, h);
   let sx = 0, sy = 0, s = 0;
@@ -30,9 +28,7 @@ function focusCrop(rgb: Float32Array, w: number, h: number, aspect: number): [nu
     const v = sal[y * w + x] ** 2 + 1e-6;
     sx += v * x; sy += v * y; s += v;
   }
-  const x0 = Math.min(w - cw, Math.max(0, Math.round(sx / s - cw / 2)));
-  const y0 = Math.min(h - ch, Math.max(0, Math.round(sy / s - ch / 2)));
-  return [x0, y0, x0 + cw, y0 + ch];
+  return boxAround(w, h, cw, ch, sx / s, sy / s);
 }
 
 function cropImage(img: RGBImage, box: [number, number, number, number]): RGBImage {
@@ -50,7 +46,11 @@ export function processImage(input: RGBImage, st: Settings, name: string, progre
 
   // crop around the focus so the motif fills the format exactly
   let cropBox: [number, number, number, number] = [0, 0, W0, H0];
-  if (st.crop) {
+  if (st.crop && st.cropCenter) {
+    // crop chosen by the user (dragged frame)
+    const [cw, ch] = cropSize(W0, H0, fw / fh);
+    cropBox = boxAround(W0, H0, cw, ch, st.cropCenter[0] * W0, st.cropCenter[1] * H0);
+  } else if (st.crop) {
     const sc = Math.min(1, 600 / Math.max(W0, H0));
     const sw = Math.max(1, Math.round(W0 * sc)), sh = Math.max(1, Math.round(H0 * sc));
     const small = resize(input.data, W0, H0, 3, sw, sh);
@@ -129,12 +129,13 @@ export function processImage(input: RGBImage, st: Settings, name: string, progre
       for (let p = 0; p < N; p++) if (rim[p]) { L0[p] = L0in[nearest[p]]; grown[p] = 1; }
       protect = grown;
     }
-    let L = smoothEdges(L0, W, H, n, 0.45 * ppm, 0.8 * ppm, t, protect);
+    const sm = st.smoothing; // smoothing strength chosen by the user
+    let L = smoothEdges(L0, W, H, n, 0.45 * ppm * sm, 0.8 * ppm * sm, t, protect);
     L = removeSmallRegions(L, W, H, sal, minAreaPx, minRadiusPx, st.focus, protect);
-    L = smoothEdges(L, W, H, n, 0.25 * ppm, 0.45 * ppm, t, protect);
+    L = smoothEdges(L, W, H, n, 0.25 * ppm * sm, 0.45 * ppm * sm, t, protect);
     L = removeSmallRegions(L, W, H, sal, minAreaPx, minRadiusPx, st.focus, protect);
     // very light final smoothing (also for the staircase edges of protected details)
-    L = smoothEdges(L, W, H, n, 0.12 * ppm, 0.12 * ppm, t);
+    L = smoothEdges(L, W, H, n, 0.12 * ppm * Math.max(sm, 0.5), 0.12 * ppm * Math.max(sm, 0.5), t);
     // separate same-colored sections again that were separate in the original
     const r = restoreSeparations(L, L0, W, H, dE, n, minAreaPx, st.detailContrast);
     separatedTotal = r.separated;
@@ -180,7 +181,7 @@ export function processImage(input: RGBImage, st: Settings, name: string, progre
   progress(0.88, "Computing mixing recipes");
   const recipes = mixingRecipes(paletteLab);
   progress(0.95, "Tracing outlines");
-  const outlines = colorOutlines(L, W, H, kFinal, Math.max(1, 0.25 * ppm));
+  const outlines = colorOutlines(L, W, H, kFinal, Math.max(1, 0.25 * ppm * Math.sqrt(Math.max(st.smoothing, 0.25))));
   void separatedTotal;
 
   return {

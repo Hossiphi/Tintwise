@@ -64,6 +64,18 @@ export function motifSizeFor(imgW: number, imgH: number, st: Settings): MotifSiz
   return st.crop ? motifSize(label, fw, fh, fw, fh) : motifSize(label, fw, fh, imgW, imgH);
 }
 
+/** Size (w, h) of the largest crop with the given aspect ratio (width / height). */
+export function cropSize(w: number, h: number, aspect: number): [number, number] {
+  return w / h > aspect ? [Math.max(1, Math.round(h * aspect)), h] : [w, Math.max(1, Math.round(w / aspect))];
+}
+
+/** Crop box (x0, y0, x1, y1) of size cw × ch centered on (cx, cy), kept inside the image. */
+export function boxAround(w: number, h: number, cw: number, ch: number, cx: number, cy: number): [number, number, number, number] {
+  const x0 = Math.min(w - cw, Math.max(0, Math.round(cx - cw / 2)));
+  const y0 = Math.min(h - ch, Math.max(0, Math.round(cy - ch / 2)));
+  return [x0, y0, x0 + cw, y0 + ch];
+}
+
 /** Format label for file names, e.g. "40 × 50 cm" -> "40x50cm". */
 export function fileLabel(label: string): string {
   return label.replace(" × ", "x").replace(/ /g, "");

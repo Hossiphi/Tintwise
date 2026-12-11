@@ -1,9 +1,10 @@
 // Drawing the results onto canvases (preview and the raster image of the example page).
 
-import type { Result } from "./pipeline/types";
+import type { Result, TemplateStyle } from "./pipeline/types";
 import { labelRadiusPx, PT_PER_MM } from "./pipeline/numbers";
 
-export const LINE_COLOR = "#7f7f7f";
+export const LINE_COLOR = "#7f7f7f";        // light enough to disappear under paint
+export const COLORING_LINE_COLOR = "#4d4d4d"; // coloring pages: darker lines
 export const NUMBER_COLOR = "#5a5a5a";
 
 const css = (c: [number, number, number]) =>
@@ -37,19 +38,20 @@ export function drawPainted(ctx: CanvasRenderingContext2D, res: Result, scale: n
   }
 }
 
-/** Template: outlines and numbers. `scale` = canvas pixels per template pixel. */
-export function drawTemplate(ctx: CanvasRenderingContext2D, res: Result, scale: number): void {
+/** Template: outlines and (optionally) numbers. `scale` = canvas pixels per template pixel. */
+export function drawTemplate(ctx: CanvasRenderingContext2D, res: Result, scale: number, style: TemplateStyle): void {
   const pxPerMm = scale * res.ppm;
-  const lw = Math.max(0.6, 0.35 / PT_PER_MM * pxPerMm);
+  const lw = Math.max(0.6, style.lineWidth * pxPerMm);
   ctx.fillStyle = "white";
   ctx.fillRect(0, 0, res.W * scale, res.H * scale);
-  ctx.strokeStyle = LINE_COLOR;
+  ctx.strokeStyle = style.numbers ? LINE_COLOR : COLORING_LINE_COLOR;
   ctx.lineWidth = lw;
   ctx.lineJoin = "round";
   const path = new Path2D();
   for (const o of res.outlines) for (const loop of o.loops) path.addPath(loopPath(loop, scale));
   ctx.stroke(path);
   ctx.strokeRect(0, 0, res.W * scale, res.H * scale);
+  if (!style.numbers) return;
   ctx.fillStyle = NUMBER_COLOR;
   ctx.strokeStyle = NUMBER_COLOR;
   ctx.textAlign = "center";
@@ -61,7 +63,7 @@ export function drawTemplate(ctx: CanvasRenderingContext2D, res: Result, scale: 
       const rl = labelRadiusPx(n.fs, String(n.color + 1).length, res.ppm);
       const len = Math.max(Math.hypot(n.x - ax, n.y - ay), 1e-6);
       const ex = n.x + ((ax - n.x) / len) * rl, ey = n.y + ((ay - n.y) / len) * rl;
-      ctx.lineWidth = lw * 0.7;
+      ctx.lineWidth = Math.max(0.6, (0.25 / PT_PER_MM) * pxPerMm);
       ctx.beginPath(); ctx.moveTo(ex * scale, ey * scale); ctx.lineTo(ax * scale, ay * scale); ctx.stroke();
       ctx.beginPath(); ctx.arc(ax * scale, ay * scale, Math.max(0.6, lw), 0, 2 * Math.PI); ctx.fill();
     }
@@ -87,31 +89,12 @@ export function focusCanvas(res: Result): HTMLCanvasElement {
 }
 
 /** Canvas with the painted picture or the template, longest side `size` pixels. */
-export function renderToCanvas(res: Result, kind: "painted" | "template", size: number): HTMLCanvasElement {
+export function renderToCanvas(res: Result, kind: "painted" | "template", size: number,
+  style: TemplateStyle = { numbers: true, lineWidth: 0.12 }): HTMLCanvasElement {
   const scale = size / Math.max(res.W, res.H);
   const c = document.createElement("canvas");
   c.width = Math.round(res.W * scale); c.height = Math.round(res.H * scale);
   const ctx = c.getContext("2d")!;
-  if (kind === "painted") drawPainted(ctx, res, scale); else drawTemplate(ctx, res, scale);
-  return c;
-}
-
-/** Original picture with the used crop area highlighted (outside dimmed). */
-export function originalWithCrop(original: HTMLCanvasElement, crop: [number, number, number, number] | null): HTMLCanvasElement {
-  const c = document.createElement("canvas");
-  c.width = original.width; c.height = original.height;
-  const ctx = c.getContext("2d")!;
-  ctx.drawImage(original, 0, 0);
-  if (crop && !(crop[0] === 0 && crop[1] === 0 && crop[2] === c.width && crop[3] === c.height)) {
-    const [x0, y0, x1, y1] = crop;
-    ctx.fillStyle = "rgba(20, 20, 20, 0.45)";
-    ctx.beginPath();
-    ctx.rect(0, 0, c.width, c.height);
-    ctx.rect(x0, y0, x1 - x0, y1 - y0);
-    ctx.fill("evenodd");
-    ctx.strokeStyle = "white";
-    ctx.lineWidth = Math.max(2, c.width / 300);
-    ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
-  }
+  if (kind === "painted") drawPainted(ctx, res, scale); else drawTemplate(ctx, res, scale, style);
   return c;
 }

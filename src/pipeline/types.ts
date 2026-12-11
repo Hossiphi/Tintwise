@@ -14,12 +14,27 @@ export interface Settings {
   minWidth: number;            // mm
   printerMargin: number;       // mm
   crop: boolean;               // crop the image so the motif fills the format exactly
+  cropCenter: [number, number] | null; // chosen crop center (relative 0..1), null = around the image focus
+  smoothing: number;           // factor for smoothing the region borders (1 = normal)
+  numbers: boolean;            // false = coloring page without numbers (only affects drawing)
+  lineWidth: number;           // outline width in mm (only affects drawing)
 }
 
 export const DEFAULT_SETTINGS: Settings = {
   format: "A4", size: "", colors: 20, orientation: "auto", focus: 1.5, minColorDistance: 5,
-  detailContrast: 12, minArea: 5, minWidth: 1.6, printerMargin: 5, crop: true,
+  detailContrast: 12, minArea: 5, minWidth: 1.6, printerMargin: 5, crop: true, cropCenter: null,
+  smoothing: 1, numbers: true, lineWidth: 0.12,
 };
+
+/** Defaults that change with the template type: a coloring page gets thicker, clearly smoother
+ *  lines and fewer colors. */
+export const MODE_DEFAULTS = {
+  numbers: { colors: 20, lineWidth: 0.12, smoothing: 1 },
+  coloring: { colors: 10, lineWidth: 0.45, smoothing: 2.5 },
+};
+
+/** How the template is drawn (can change without recomputing). */
+export interface TemplateStyle { numbers: boolean; lineWidth: number }
 
 /** An RGB image with float channels in [0, 1], interleaved. */
 export interface RGBImage { w: number; h: number; data: Float32Array }

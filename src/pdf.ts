@@ -2,7 +2,7 @@
 // color palette with mixing recipes and the painted example picture.
 
 import { jsPDF } from "jspdf";
-import type { Result } from "./pipeline/types";
+import type { Result, TemplateStyle } from "./pipeline/types";
 import { HEADER_MM, paperSize, type Tile, type TilePlan } from "./pipeline/layout";
 import { BASE_PAINTS, kmMix, recipeDisplay } from "./pipeline/mixing";
 import { labToRgb } from "./pipeline/color";
@@ -13,7 +13,8 @@ const HEADER_NAMES: Record<string, string[]> = {
   W: ["Titanium", "White"], Y: ["Primary", "Yellow"], R: ["Pyrrole", "Red"], M: ["Quinacridone", "Magenta"],
   P: ["Phthalo-", "cyanine Blue"], U: ["Ultramarine", "Blue"], K: ["Mars", "Black"],
 };
-const LINE_RGB: [number, number, number] = [127, 127, 127];
+const LINE_RGB: [number, number, number] = [127, 127, 127];          // disappears under paint
+const COLORING_LINE_RGB: [number, number, number] = [77, 77, 77];    // coloring pages: darker
 const NUMBER_RGB: [number, number, number] = [90, 90, 90];
 const ptToMm = (pt: number) => pt / PT_PER_MM;
 const to255 = (c: [number, number, number]): [number, number, number] => [c[0] * 255, c[1] * 255, c[2] * 255];
@@ -59,8 +60,8 @@ function miniMap(doc: jsPDF, plan: TilePlan, tile: Tile, margin: number): void {
 
 /** Draws the template window (x0, x1, y0, y1 in template pixels) at (ox, oy) mm with
  *  `mmPerPx` mm per template pixel. */
-function drawTemplate(doc: jsPDF, res: Result, win: [number, number, number, number], ox: number, oy: number,
-  mmPerPx: number, fontScale = 1): void {
+function drawTemplate(doc: jsPDF, res: Result, style: TemplateStyle, win: [number, number, number, number],
+  ox: number, oy: number, mmPerPx: number, fontScale = 1): void {
   const [x0, x1, y0, y1] = win;
   const X = (x: number) => ox + (x - x0) * mmPerPx, Y = (y: number) => oy + (y - y0) * mmPerPx;
   const w = (x1 - x0) * mmPerPx, h = (y1 - y0) * mmPerPx;
@@ -68,9 +69,9 @@ function drawTemplate(doc: jsPDF, res: Result, win: [number, number, number, num
   doc.rect(ox, oy, w, h, null);
   doc.clip();
   doc.discardPath();
-  const lw = ptToMm(0.35) * Math.max(fontScale, 0.4);
+  const lw = style.lineWidth * Math.max(fontScale, 0.4);
   doc.setLineWidth(lw);
-  doc.setDrawColor(...LINE_RGB);
+  doc.setDrawColor(...(style.numbers ? LINE_RGB : COLORING_LINE_RGB));
   doc.setLineJoin("round");
   doc.setLineCap("round");
   const margin = 8 * res.ppm;
@@ -89,6 +90,7 @@ function drawTemplate(doc: jsPDF, res: Result, win: [number, number, number, num
     }
   }
   doc.rect(X(0), Y(0), res.W * mmPerPx, res.H * mmPerPx, "S");
+  if (!style.numbers) { doc.restoreGraphicsState(); return; }
   doc.setFont("helvetica", "normal");
   doc.setTextColor(...NUMBER_RGB);
   doc.setFillColor(...NUMBER_RGB);
@@ -214,7 +216,7 @@ function palettePages(doc: jsPDF, res: Result, title: string): void {
   }
 }
 
-export function buildPdf(res: Result): jsPDF {
+export function buildPdf(res: Result, style: TemplateStyle): jsPDF {
   const { motif, plan } = res;
   const m = res.settings.printerMargin;
   const k = res.paletteRgb.length;
@@ -227,8 +229,8 @@ export function buildPdf(res: Result): jsPDF {
   if (nParts === 1) {
     doc = newPage(doc, plan.landscape);
     const [x, y] = fullPage(res, plan.landscape);
-    drawTemplate(doc, res, [0, res.W, 0, res.H], x, y, mmPerPx);
-    header(doc, m, ["Paint by numbers – template at actual size", title]);
+    drawTemplate(doc, res, style, [0, res.W, 0, res.H], x, y, mmPerPx);
+    header(doc, m, [`${style.numbers ? "Paint by numbers – template" : "Coloring page"} at actual size`, title]);
   } else {
     const [pw, ph] = paperSize(plan.landscape);
     const ov = plan.overlap;
@@ -248,7 +250,7 @@ export function buildPdf(res: Result): jsPDF {
       if (t.r > 0) { strips.push([ox, oy, w, ov]); lines.push([ox, oy + ov, ox + w, oy + ov]); neighbors.push(`above: part ${t.nr - plan.nx}`); }
       if (t.r < plan.ny - 1) { strips.push([ox, oy + h - ov, w, ov]); lines.push([ox, oy + h - ov, ox + w, oy + h - ov]); neighbors.push(`below: part ${t.nr + plan.nx}`); }
       for (const s of strips) doc.rect(s[0], s[1], s[2], s[3], "F");
-      drawTemplate(doc, res, [t.x0 * res.ppm, t.x1 * res.ppm, t.y0 * res.ppm, t.y1 * res.ppm], ox, oy, mmPerPx);
+      drawTemplate(doc, res, style, [t.x0 * res.ppm, t.x1 * res.ppm, t.y0 * res.ppm, t.y1 * res.ppm], ox, oy, mmPerPx);
       doc.setDrawColor(85, 85, 85);
       doc.setLineWidth(ptToMm(0.5));
       doc.setLineDashPattern([1.4, 1.05], 0);
@@ -257,7 +259,7 @@ export function buildPdf(res: Result): jsPDF {
       doc.setDrawColor(51, 51, 51);
       doc.setLineWidth(ptToMm(0.8));
       doc.rect(ox, oy, w, h, "S");
-      header(doc, m, [`Template – part ${t.nr} of ${nParts} (row ${t.r + 1}, column ${t.c + 1}) · ${neighbors.join(" · ")}`,
+      header(doc, m, [`${style.numbers ? "Template" : "Coloring page"} – part ${t.nr} of ${nParts} (row ${t.r + 1}, column ${t.c + 1}) · ${neighbors.join(" · ")}`,
         "Lay the gray strips of neighboring parts on top of each other so the lines match, then glue."]);
       miniMap(doc, plan, t, m);
     }
