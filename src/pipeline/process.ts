@@ -1,9 +1,9 @@
 // The complete pipeline: picture in, template (label map, palette, numbers, outlines, recipes) out.
 
 import type { RGBImage, Result, Settings } from "./types";
-import { deltaEMatrix, imageToLab, labToRgb } from "./color";
+import { deltaEMatrix, imageToLab, labToRgb, rgbToLab } from "./color";
 import { colorOutlines, maskContours } from "./contours";
-import { detectOutlines, dilate, innerStrokes, removeOutlines, type OutlineDetection } from "./outlines";
+import { detectOutlines, dilate, innerStrokes, substituteOutlines, type OutlineDetection } from "./outlines";
 import { edt } from "./edt";
 import { focusMap } from "./focus";
 import { bilateral, median3, resize } from "./image";
@@ -74,19 +74,19 @@ export function processImage(input: RGBImage, st: Settings, name: string, progre
   const sal = focusMap(rgb, W, H);
   const strength = Math.min(st.focus, 2) / 2;
   const t = sal.map((v) => Math.min(1, Math.max(0, 0.5 + strength * (v - 0.5))));
-  // outlines already drawn in the picture are reused as template lines: they are removed before
-  // the color analysis, so the neighboring regions meet in the middle of each line
+  // outlines already drawn in the picture are reused as template lines: the regions are computed
+  // as usual, then the line regions are substituted by their neighbors (see cleanUp)
   let outlines: OutlineDetection | null = null;
-  let rgbColors = rgb;
   if (st.detectOutlines) {
     progress(0.06, "Looking for outlines");
     const d = detectOutlines(rgb, W, H, ppm);
-    if (d.used) { outlines = d; rgbColors = removeOutlines(rgb, d.mask, W, H); }
+    if (d.used) outlines = d;
   }
+  const lineLab = outlines ? rgbToLab(...outlines.color) : null;
   progress(0.1, "Edge-preserving smoothing");
 
   // edge-preserving pre-smoothing, a little stronger in the background
-  const med = median3(rgbColors, W, H);
+  const med = median3(rgb, W, H);
   const fine = bilateral(med, W, H, 22, Math.max(1, 0.35 * ppm));
   const coarse = bilateral(bilateral(med, W, H, 32, Math.max(1.5, 0.7 * ppm)), W, H, 32, Math.max(1.5, 0.7 * ppm));
   const smooth = new Float32Array(3 * N);
@@ -149,6 +149,8 @@ export function processImage(input: RGBImage, st: Settings, name: string, progre
     // separate same-colored sections again that were separate in the original
     const r = restoreSeparations(L, L0, W, H, dE, n, minAreaPx, st.detailContrast);
     separatedTotal = r.separated;
+    // reused outlines: the narrow line regions are replaced by the neighboring regions
+    if (outlines && lineLab) return substituteOutlines(r.L, outlines.mask, W, H, ppm, centers, lineLab, minAreaPx);
     return r.L;
   };
 

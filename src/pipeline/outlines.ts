@@ -113,18 +113,50 @@ export function detectOutlines(rgb: Float32Array, w: number, h: number, ppm: num
   return { used, mask, coverage, color };
 }
 
-/** Replaces the outline pixels (plus a 1 px fringe) by the color of the nearest non-outline
- *  pixel, so neighboring regions meet in the middle of each line. */
-export function removeOutlines(rgb: Float32Array, mask: Uint8Array, w: number, h: number): Float32Array {
-  const grown = dilate(mask, w, h);
-  const keep = Uint8Array.from(grown, (v) => (v ? 0 : 1));
-  const { nearest } = edt(keep, w, h);
-  const out = rgb.slice();
-  for (let p = 0; p < w * h; p++) {
-    if (!grown[p] || nearest[p] < 0) continue;
-    const q = nearest[p];
-    out[3 * p] = rgb[3 * q]; out[3 * p + 1] = rgb[3 * q + 1]; out[3 * p + 2] = rgb[3 * q + 2];
+/** Substitutes the drawn outlines in a finished label image: pixels of the line regions are
+ *  given to the neighboring regions, which then meet in the middle of each line. Wide dark
+ *  areas (e.g. a helmet visor) are not part of the outline mask and stay. Small leftovers of
+ *  line-like colors (dark like the lines, or mostly made of line pixels) next to the lines are
+ *  replaced as well. */
+export function substituteOutlines(L: Int32Array, mask: Uint8Array, w: number, h: number, ppm: number,
+  centers: Float32Array, lineLab: [number, number, number], minArea: number): Int32Array {
+  const n = w * h, k = centers.length / 3;
+  let M = mask;
+  for (let i = 0; i < Math.max(1, Math.round(0.4 * ppm)); i++) M = dilate(M, w, h);
+  const total = new Float64Array(k), inside = new Float64Array(k);
+  for (let p = 0; p < n; p++) { total[L[p]]++; if (M[p]) inside[L[p]]++; }
+  const lineLike = new Uint8Array(k);
+  for (let c = 0; c < k; c++) {
+    const dl = centers[3 * c] - lineLab[0], da = centers[3 * c + 1] - lineLab[1], db = centers[3 * c + 2] - lineLab[2];
+    const close = Math.hypot(dl, da, db) < 20 && centers[3 * c] < 45;
+    if (total[c] && (close || inside[c] / total[c] >= 0.6)) lineLike[c] = 1;
   }
+  const replace = new Uint8Array(n);
+  // every line pixel (whatever color it got) is replaced; wide dark areas are not part of the mask
+  for (let p = 0; p < n; p++) if (M[p]) replace[p] = 1;
+  // leftovers: small pieces of line-like colors that touch the replaced pixels
+  const seen = new Uint8Array(n), stack = new Int32Array(n), comp: number[] = [];
+  for (let p = 0; p < n; p++) {
+    if (seen[p] || replace[p] || !lineLike[L[p]]) continue;
+    comp.length = 0;
+    let top = 0, touches = false;
+    stack[top++] = p; seen[p] = 1;
+    while (top) {
+      const q = stack[--top];
+      comp.push(q);
+      const x = q % w, y = (q - x) / w;
+      for (const r of [x > 0 ? q - 1 : -1, x < w - 1 ? q + 1 : -1, y > 0 ? q - w : -1, y < h - 1 ? q + w : -1]) {
+        if (r < 0) continue;
+        if (replace[r]) { touches = true; continue; }
+        if (!seen[r] && L[r] === L[p]) { seen[r] = 1; stack[top++] = r; }
+      }
+    }
+    if (touches && comp.length < minArea) for (const q of comp) replace[q] = 1;
+  }
+  const keep = Uint8Array.from(replace, (v) => (v ? 0 : 1));
+  const { nearest } = edt(keep, w, h);
+  const out = L.slice();
+  for (let p = 0; p < n; p++) if (replace[p] && nearest[p] >= 0) out[p] = L[nearest[p]];
   return out;
 }
 
