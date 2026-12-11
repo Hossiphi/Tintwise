@@ -23,7 +23,7 @@ export interface Settings {
 
 export const DEFAULT_SETTINGS: Settings = {
   format: "A4", size: "", colors: 20, orientation: "auto", focus: 1.5, minColorDistance: 5,
-  detailContrast: 12, minArea: 5, minWidth: 1.6, printerMargin: 5, crop: true, cropCenter: null,
+  detailContrast: 12, minArea: 5, minWidth: 1.6, printerMargin: 5, crop: false, cropCenter: null,
   smoothing: 1, numbers: true, lineWidth: 0.12, detectOutlines: true,
 };
 
@@ -74,9 +74,7 @@ export interface Result {
   recipes: Recipe[];
   outlines: ColorOutline[];
   outlinesUsed: boolean;                     // outlines of the picture were detected and reused
-  lineShapes: Float32Array[];                // their shapes (closed loops, filled even-odd)
-  lineRgb: [number, number, number] | null;  // their color
-  lineRecipe: Recipe | null;                 // mixing recipe for their color
+  lineStrokes: Float32Array[];               // their center lines inside regions (open polylines)
   note: string;
   duration: number;
 }

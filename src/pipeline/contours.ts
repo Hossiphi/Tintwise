@@ -53,19 +53,6 @@ export function colorOutlines(L: Int32Array, w: number, h: number, k: number, si
   return outlines;
 }
 
-/** Smooth closed outlines of a binary mask (e.g. the reused outlines of the picture). */
-export function maskContours(mask: Uint8Array, w: number, h: number, sigma: number): Float32Array[] {
-  const f = gaussianBlur(Float32Array.from(mask), w, h, sigma);
-  const gw = w + 2, gh = h + 2;
-  const g = new Float32Array(gw * gh).fill(-0.5);
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) g[(y + 1) * gw + x + 1] = f[y * w + x] - 0.5;
-  return marchingSquares(g, gw, gh).map((loop) => {
-    const s = simplify(loop, 0.15);
-    for (let i = 0; i < s.length; i++) s[i] -= 0.5;
-    return s;
-  }).filter((l) => l.length >= 6);
-}
-
 /** Zero-level contours of a grid (values at integer positions), as closed loops of flat
  *  [x, y, ...] coordinates. Positive values are inside. */
 export function marchingSquares(g: Float32Array, w: number, h: number): Float32Array[] {

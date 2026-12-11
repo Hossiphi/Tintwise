@@ -38,7 +38,7 @@ fit into the printable area of an A4 sheet, the template is printed on two pages
 - **Paint by numbers or coloring page.** Switch to *Without numbers* to get a coloring page with
   thicker, smoother lines. Line width and line smoothing are adjustable.
 - **Reuses drawn outlines.** Comics, cartoons and line art keep their own lines: they are
-  detected and printed with their original shape and width instead of becoming narrow regions.
+  detected and used as template lines instead of becoming narrow regions.
 - **Choose the crop yourself.** Drag the crop frame over the original picture; by default it is
   placed around the detected image focus.
 - **Smart color reduction.** Nuances that are hard to tell apart are merged first. Tintwise
@@ -111,8 +111,9 @@ used. You can still change everything afterwards.
 
 **Reuse drawn outlines.** If the picture already has drawn outlines (comics, cartoons, line art),
 Tintwise detects them and uses them as the template lines: the regions meet in the middle of each
-line, and the lines are printed with their original shape and width instead of becoming narrow
-regions with numbers of their own. Their color appears as *Lines* in the palette. Photos and flat
+line instead of every line becoming a narrow region with a number of its own, and strokes inside a
+region (strands of hair, folds) are kept as lines. All lines are drawn with the chosen *Line
+width*. Photos and flat
 illustrations without outlines are left unchanged. Switch it off if thin dark details are wrongly
 treated as lines.
 
@@ -134,7 +135,7 @@ split across several pages.
 **Orientation.** *Auto* follows the picture (a custom size is used exactly as entered).
 *Portrait* and *Landscape* turn the final format accordingly.
 
-**Crop to fill the format.** On: the picture is cropped so that it fills the format exactly, like a
+**Crop to fill the format** (off by default). On: the picture is cropped so that it fills the format exactly, like a
 canvas – automatically around the image focus, or wherever you drag the frame in the *Original Image*
 view (double-click the frame for the automatic crop again). Off: the whole picture is kept and fitted into the format – the
 motif gets smaller when the aspect ratios differ.

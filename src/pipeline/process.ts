@@ -1,9 +1,9 @@
 // The complete pipeline: picture in, template (label map, palette, numbers, outlines, recipes) out.
 
 import type { RGBImage, Result, Settings } from "./types";
-import { deltaEMatrix, imageToLab, labToRgb, rgbToLab } from "./color";
-import { colorOutlines, maskContours } from "./contours";
-import { detectOutlines, dilate, removeOutlines, type OutlineDetection } from "./outlines";
+import { deltaEMatrix, imageToLab, labToRgb } from "./color";
+import { colorOutlines } from "./contours";
+import { detectOutlines, dilate, innerStrokes, removeOutlines, type OutlineDetection } from "./outlines";
 import { edt } from "./edt";
 import { focusMap } from "./focus";
 import { bilateral, median3, resize } from "./image";
@@ -190,15 +190,15 @@ export function processImage(input: RGBImage, st: Settings, name: string, progre
   const nLeaders = numbers.filter((n) => n.anchor).length;
   progress(0.88, "Computing mixing recipes");
   const recipes = mixingRecipes(paletteLab);
-  const lineRecipe = outlines ? mixingRecipes(Float32Array.from(rgbToLab(...outlines.color)))[0] : null;
   progress(0.95, "Tracing outlines");
   const colorOutlinesResult = colorOutlines(L, W, H, kFinal, Math.max(1, 0.25 * ppm * Math.sqrt(Math.max(st.smoothing, 0.25))));
   void separatedTotal;
-  const lineShapes = outlines ? maskContours(outlines.mask, W, H, Math.max(0.8, 0.15 * ppm * Math.sqrt(Math.max(st.smoothing, 0.25)))) : [];
+  // drawn outlines that do not lie on a region border (strands, folds) are drawn as extra lines
+  const lineStrokes = outlines ? innerStrokes(outlines.mask, L, W, H, ppm, st.smoothing) : [];
 
   return {
     name, settings: st, motif: ms, plan, cropBox, W, H, ppm, L, saliency: sal, paletteLab, paletteRgb,
-    numbers, nRegions, nLeaders, recipes, outlines: colorOutlinesResult, outlinesUsed: !!outlines, lineShapes,
-    lineRgb: outlines ? outlines.color : null, lineRecipe, note, duration: (performance.now() - t0) / 1000,
+    numbers, nRegions, nLeaders, recipes, outlines: colorOutlinesResult, outlinesUsed: !!outlines, lineStrokes,
+    note, duration: (performance.now() - t0) / 1000,
   };
 }

@@ -39,7 +39,7 @@ const TIPS: Record<string, { title: string; text: string; left?: string; right?:
   },
   outlines: {
     title: "Reuse drawn outlines",
-    text: "If the picture already has drawn outlines (comics, cartoons, line art), Tintwise detects them and uses them as the template lines: the regions meet in the middle of each line, and the lines are printed with their original shape and width instead of becoming narrow regions of their own. Their color appears as <i>Lines</i> in the palette. Switch it off for photos or if thin dark details are wrongly treated as lines.",
+    text: "If the picture already has drawn outlines (comics, cartoons, line art), Tintwise detects them and uses them as the template lines: the regions meet in the middle of each line instead of every line becoming a narrow region of its own, and strokes inside a region (strands of hair, folds) are kept as lines. All lines are drawn with the chosen line width. Switch it off for photos or if thin dark details are wrongly treated as lines.",
   },
   lineWidth: {
     title: "Line width",
@@ -199,7 +199,7 @@ function setupControls(): void {
     clickSeg("numbersMode", "numbers");
     clickSeg("sizeMode", "din");
     clickSeg("orientation", "auto");
-    $<HTMLInputElement>("crop").checked = true;
+    $<HTMLInputElement>("crop").checked = false;
     $<HTMLInputElement>("detectOutlines").checked = true;
     for (const g of SLIDERS) for (const [key, , , , , fmt] of g.items) {
       $<HTMLInputElement>(key).value = String(settings[key]);
@@ -574,17 +574,7 @@ function buildPaletteView(res: Result): void {
     return `<tr><td><div class="swatch" style="background:${hex(c)};color:${light ? "#000" : "#fff"}">${i + 1}</div></td>
       <td><div class="mix" style="background:${hex(rec.rgb)}"></div></td>${cells}</tr>`;
   }).join("");
-  let lineRow = "";
-  if (res.lineRgb && res.lineRecipe) {
-    const rec = res.lineRecipe;
-    const cells = recipeDisplay(rec.parts).map((e, j) => {
-      const sign = !e || e === "+" ? "" : rec.direction[j] === 1 ? "+" : rec.direction[j] === -1 ? "−" : "";
-      return `<td>${e}${sign}</td>`;
-    }).join("");
-    lineRow = `<tr><td><div class="swatch" style="background:${hex(res.lineRgb)};color:#fff">Lines</div></td>
-      <td><div class="mix" style="background:${hex(rec.rgb)}"></div></td>${cells}</tr>`;
-  }
-  $("paletteView").innerHTML = `<table><thead><tr><th>No.</th><th>Mix</th>${head}</tr></thead><tbody>${rows}${lineRow}</tbody>
+  $("paletteView").innerHTML = `<table><thead><tr><th>No.</th><th>Mix</th>${head}</tr></thead><tbody>${rows}</tbody>
     <caption>Liquitex Basics acrylics · numbers = parts by volume · + = a trace · 4+ / 4− = a little more / less than 4 parts ·
     Mix = simulated result of the recipe (guide values – test-mix a small amount first)</caption></table>`;
 }

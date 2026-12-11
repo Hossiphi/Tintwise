@@ -140,3 +140,155 @@ export function dilate(mask: Uint8Array, w: number, h: number): Uint8Array {
   }
   return out;
 }
+
+const N8 = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]] as const;
+
+/** Zhang–Suen thinning: reduces strokes to 1 px wide center lines. */
+function thin(mask: Uint8Array, w: number, h: number): Uint8Array {
+  const s = mask.slice();
+  for (let x = 0; x < w; x++) { s[x] = 0; s[(h - 1) * w + x] = 0; }
+  for (let y = 0; y < h; y++) { s[y * w] = 0; s[y * w + w - 1] = 0; }
+  const del: number[] = [];
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (let pass = 0; pass < 2; pass++) {
+      del.length = 0;
+      for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+        const p = y * w + x;
+        if (!s[p]) continue;
+        // neighbors P2..P9 clockwise starting north
+        const P2 = s[p - w], P3 = s[p - w + 1], P4 = s[p + 1], P5 = s[p + w + 1];
+        const P6 = s[p + w], P7 = s[p + w - 1], P8 = s[p - 1], P9 = s[p - w - 1];
+        const B = P2 + P3 + P4 + P5 + P6 + P7 + P8 + P9;
+        if (B < 2 || B > 6) continue;
+        const seq = [P2, P3, P4, P5, P6, P7, P8, P9, P2];
+        let A = 0;
+        for (let i = 0; i < 8; i++) if (!seq[i] && seq[i + 1]) A++;
+        if (A !== 1) continue;
+        if (pass === 0 ? (P2 * P4 * P6 || P4 * P6 * P8) : (P2 * P4 * P8 || P2 * P6 * P8)) continue;
+        del.push(p);
+      }
+      for (const p of del) s[p] = 0;
+      if (del.length) changed = true;
+    }
+  }
+  return s;
+}
+
+/** Traces a 1 px skeleton into polylines (pixel centers), split at junctions. */
+function traceSkeleton(s: Uint8Array, w: number, h: number): number[][] {
+  const deg = new Uint8Array(w * h);
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const p = y * w + x;
+    if (!s[p]) continue;
+    let d = 0;
+    for (const [dx, dy] of N8) if (s[p + dy * w + dx]) d++;
+    deg[p] = d;
+  }
+  const visited = new Uint8Array(w * h);
+  const lines: number[][] = [];
+  const walk = (start: number, first: number) => {
+    const pts = [start % w + 0.5, Math.floor(start / w) + 0.5];
+    if (deg[start] <= 2) visited[start] = 1;
+    let cur = first;
+    for (;;) {
+      pts.push(cur % w + 0.5, Math.floor(cur / w) + 0.5);
+      if (deg[cur] !== 2 && cur !== first) break;   // reached an endpoint or junction
+      if (deg[cur] > 2) break;
+      visited[cur] = 1;
+      let next = -1, junction = -1;
+      for (const [dx, dy] of N8) {
+        const q = cur + dy * w + dx;
+        if (!s[q]) continue;
+        if (deg[q] > 2) { if (q !== start || pts.length > 6) junction = q; continue; }
+        if (!visited[q]) { if (next < 0 || dx === 0 || dy === 0) next = q; }
+      }
+      if (next >= 0) cur = next;
+      else if (junction >= 0) { pts.push(junction % w + 0.5, Math.floor(junction / w) + 0.5); break; }
+      else break;
+    }
+    lines.push(pts);
+  };
+  // open strokes from endpoints and junctions
+  for (const want of [1, 3])
+    for (let p = 0; p < w * h; p++) {
+      if (!s[p] || (want === 1 ? deg[p] !== 1 : deg[p] < 3) || (want === 1 && visited[p])) continue;
+      for (const [dx, dy] of N8) {
+        const q = p + dy * w + dx;
+        if (s[q] && !visited[q] && deg[q] <= 2) walk(p, q);
+      }
+    }
+  // closed loops without endpoints or junctions
+  for (let p = 0; p < w * h; p++) {
+    if (!s[p] || visited[p] || deg[p] !== 2) continue;
+    visited[p] = 1;
+    for (const [dx, dy] of N8) {
+      const q = p + dy * w + dx;
+      if (s[q] && !visited[q]) { walk(p, q); lines[lines.length - 1].push(p % w + 0.5, Math.floor(p / w) + 0.5); break; }
+    }
+  }
+  return lines;
+}
+
+/** Douglas–Peucker simplification of an open polyline. */
+function simplifyOpen(pts: Float32Array, eps: number): Float32Array {
+  const n = pts.length / 2;
+  if (n < 3) return pts;
+  const keep = new Uint8Array(n);
+  keep[0] = keep[n - 1] = 1;
+  const stack: [number, number][] = [[0, n - 1]];
+  while (stack.length) {
+    const [a, b] = stack.pop()!;
+    const ax = pts[2 * a], ay = pts[2 * a + 1], bx = pts[2 * b], by = pts[2 * b + 1];
+    const len = Math.hypot(bx - ax, by - ay) || 1e-9;
+    let best = -1, bestD = eps;
+    for (let i = a + 1; i < b; i++) {
+      const d = Math.abs((bx - ax) * (ay - pts[2 * i + 1]) - (ax - pts[2 * i]) * (by - ay)) / len;
+      if (d > bestD) { bestD = d; best = i; }
+    }
+    if (best >= 0) { keep[best] = 1; stack.push([a, best], [best, b]); }
+  }
+  const out: number[] = [];
+  for (let i = 0; i < n; i++) if (keep[i]) out.push(pts[2 * i], pts[2 * i + 1]);
+  return Float32Array.from(out);
+}
+
+/** Center lines of the drawn outlines that do not already coincide with a region border
+ *  (e.g. strands of hair or folds inside one color). They are drawn like the other lines. */
+export function innerStrokes(mask: Uint8Array, L: Int32Array, w: number, h: number, ppm: number, smoothing: number): Float32Array[] {
+  const n = w * h;
+  const border = new Uint8Array(n);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const p = y * w + x;
+    if ((x + 1 < w && L[p] !== L[p + 1]) || (y + 1 < h && L[p] !== L[p + w])) border[p] = 1;
+  }
+  const { dist2 } = edt(border, w, h);
+  // bridge small gaps in thin, tapering strokes before reducing them to center lines
+  let closed = mask;
+  for (let i = 0; i < Math.max(1, Math.round(0.4 * ppm)); i++) closed = dilate(closed, w, h);
+  const skel = thin(closed, w, h);
+  const r = Math.max(2, 0.6 * ppm);
+  for (let p = 0; p < n; p++) if (skel[p] && dist2[p] <= r * r) skel[p] = 0;
+  const passes = Math.round(2 + 2 * smoothing);
+  const minLen = Math.max(6, 3 * ppm); // shorter pieces are mostly fragments of tapering shading
+  const out: Float32Array[] = [];
+  for (const line of traceSkeleton(skel, w, h)) {
+    let pts = Float32Array.from(line);
+    const m = pts.length / 2;
+    let len = 0;
+    for (let i = 1; i < m; i++) len += Math.hypot(pts[2 * i] - pts[2 * i - 2], pts[2 * i + 1] - pts[2 * i - 1]);
+    if (len < minLen) continue;
+    // moving-average smoothing, endpoints fixed
+    for (let k = 0; k < passes; k++) {
+      const q = pts.slice();
+      for (let i = 1; i < m - 1; i++) {
+        q[2 * i] = (pts[2 * i - 2] + 2 * pts[2 * i] + pts[2 * i + 2]) / 4;
+        q[2 * i + 1] = (pts[2 * i - 1] + 2 * pts[2 * i + 1] + pts[2 * i + 3]) / 4;
+      }
+      pts = q;
+    }
+    out.push(simplifyOpen(pts, 0.15));
+  }
+  return out;
+}
