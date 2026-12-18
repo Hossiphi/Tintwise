@@ -148,7 +148,8 @@ export function smoothEdges(L: Int32Array, w: number, h: number, k: number, sigm
  *  line). Contrast = ΔE2000 to the dominant color in a ring of about 3 px around the region,
  *  measured across narrow anti-aliasing fringes. In focus a little less contrast is needed. */
 export function protectDetails(L0: Int32Array, w: number, h: number, dE: Float64Array, k: number, sal: Float32Array,
-  minAreaPx: number, minRadiusPx: number, detailMinPx: number, detailRadiusPx: number, contrast: number): Uint8Array {
+  minAreaPx: number, minRadiusPx: number, detailMinPx: number, detailRadiusPx: number, contrast: number,
+  focusDetail?: { minPx: number; radiusPx: number; from: number }): Uint8Array {
   const R = connectedRegions(L0, w, h);
   const maxd = regionMax(innerDistance(L0, w, h), R);
   const salM = regionMean(sal, R);
@@ -159,7 +160,14 @@ export function protectDetails(L0: Int32Array, w: number, h: number, dE: Float64
   const candidate = new Uint8Array(R.n + 1);
   for (let r = 1; r <= R.n; r++) {
     const endangered = R.area[r] < minAreaPx || maxd[r] + 0.5 < minRadiusPx;
-    if (endangered && R.area[r] >= minDetail && maxd[r] + 0.5 >= detailRadiusPx) candidate[r] = 1;
+    // optionally smaller details in the focus (an eye line), larger ones elsewhere
+    let needArea = minDetail, needRadius = detailRadiusPx;
+    if (focusDetail) {
+      const f = Math.min(1, salM[r] / focusDetail.from);
+      needArea += (focusDetail.minPx - needArea) * f;
+      needRadius += (focusDetail.radiusPx - needRadius) * f;
+    }
+    if (endangered && R.area[r] >= needArea && maxd[r] + 0.5 >= needRadius) candidate[r] = 1;
   }
   const counts = new Int32Array(k);
   for (let r = 1; r <= R.n; r++) {

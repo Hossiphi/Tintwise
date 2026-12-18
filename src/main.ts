@@ -22,7 +22,7 @@ const SLIDERS: { host: string; items: [Key, string, number, number, number, (v: 
     ["lineWidth", "Line width", 0.05, 2, 0.01, (v) => `${v.toFixed(2)} mm`],
   ] },
   { host: "advancedSliders", items: [
-    ["smoothing", "Line smoothing", 0.3, 4, 0.1, (v) => v.toFixed(1)],
+    ["smoothing", "Line smoothing", 0, 4, 0.1, (v) => v.toFixed(1)],
     ["minColorDistance", "Minimum color distance", 1, 15, 0.5, (v) => `${v.toFixed(1)} ΔE`],
     ["focus", "Focus weighting", 0, 3, 0.1, (v) => v.toFixed(1)],
     ["detailContrast", "Detail contrast", 5, 40, 1, (v) => `${v.toFixed(0)} ΔE`],
@@ -804,7 +804,25 @@ if (testMode) {
         const { buildPdf } = await import("./pdf");
         return buildPdf(result!, style(), "test.pdf").output("datauristring").split(",")[1];
       },
-      summary: () => result && { colors: result.paletteRgb.length, regions: result.nRegions, pages: result.plan.tiles.length, duration: result.duration },
+      summary: () => result && { colors: result.paletteRgb.length, regions: result.nRegions, numbers: result.numbers.length, leaders: result.nLeaders, objects: result.nObjects, pages: result.plan.tiles.length, duration: result.duration },
+      focusAt: (x: number, y: number) => result!.saliency[y * result!.W + x],
+      objectsPng: () => {
+        // objects in random colors, for checking the object detection
+        const r = result!;
+        if (!r.objects) return "";
+        const c = document.createElement("canvas");
+        c.width = r.W; c.height = r.H;
+        const ctx = c.getContext("2d")!;
+        const img = ctx.createImageData(r.W, r.H);
+        const hash = (v: number, s: number) => ((Math.imul(v + 1, 2654435761) >>> s) & 255);
+        for (let p = 0; p < r.objects.length; p++) {
+          const o = r.objects[p];
+          img.data[4 * p] = 60 + (hash(o, 3) % 180); img.data[4 * p + 1] = 60 + (hash(o, 11) % 180); img.data[4 * p + 2] = 60 + (hash(o, 19) % 180);
+          img.data[4 * p + 3] = 255;
+        }
+        ctx.putImageData(img, 0, 0);
+        return c.toDataURL("image/png").split(",")[1];
+      },
     },
   });
 }

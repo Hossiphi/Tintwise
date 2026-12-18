@@ -40,10 +40,15 @@ function mergeTinyCells(R: Regions, R0: Regions, w: number, minArea: number): vo
 }
 
 export function placeNumbers(L: Int32Array, w: number, h: number, ppm: number, minPt: number, maxPt: number,
-  blocked?: Uint8Array, barrier?: Uint8Array, leaderPt = 4.5, spacingMm = 45, maxPerRegion = 6): { numbers: NumberLabel[]; nRegions: number } {
-  const R = connectedRegions(L, w, h, barrier);
-  if (barrier) mergeTinyCells(R, connectedRegions(L, w, h), w, (2 * ppm) ** 2);
-  const dist = innerDistance(L, w, h, blocked); // numbers keep clear of reused outlines
+  blocked?: Uint8Array, barrier?: Uint8Array, leaderPt = 4.5, spacingMm = 45, maxPerRegion = 6,
+  regionMap?: Int32Array): { numbers: NumberLabel[]; nRegions: number } {
+  // `regionMap`: label map whose connected areas are exactly the regions that are drawn (objects:
+  // (object, color) labels), so every drawn region gets its number; the color comes from L
+  const base = regionMap ?? L;
+  const R = connectedRegions(base, w, h, barrier);
+  if (barrier) mergeTinyCells(R, connectedRegions(base, w, h), w, (2 * ppm) ** 2);
+  if (regionMap) for (let p = 0; p < L.length; p++) R.colorOf[R.reg[p]] = L[p];
+  const dist = innerDistance(regionMap ?? L, w, h, blocked); // numbers keep clear of reused outlines
   const spacingPx = spacingMm * ppm;
   const occupied = new Uint8Array(w * h);
   const numbers: NumberLabel[] = [];
@@ -70,7 +75,9 @@ export function placeNumbers(L: Int32Array, w: number, h: number, ppm: number, m
     const color = R.colorOf[r];
     const digits = String(color + 1).length;
     const areaMm2 = R.area[r] / (ppm * ppm);
-    const count = areaMm2 < spacingMm * spacingMm ? 1 : maxPerRegion;
+    // long regions (the steam rising from a cup) get more than one number, spaced apart
+    const extentMm = Math.max(cw, ch) / ppm;
+    const count = areaMm2 < spacingMm * spacingMm && extentMm < 1.5 * spacingMm ? 1 : maxPerRegion;
     for (let i = 0; i < count; i++) {
       let j = 0;
       for (let q = 1; q < d.length; q++) if (d[q] > d[j]) j = q;
@@ -115,5 +122,8 @@ export function placeNumbers(L: Int32Array, w: number, h: number, ppm: number, m
     numbers.push({ x: best[1], y: best[2], color, fs: leaderPt, anchor: [ax, ay] });
     occupy(best[1], best[2], rl);
   }
-  return { numbers, nRegions: R.n };
+  // cells merged back into their region (mergeTinyCells) do not count
+  let nRegions = 0;
+  for (let r = 1; r <= R.n; r++) if (R.area[r] > 0) nRegions++;
+  return { numbers, nRegions };
 }

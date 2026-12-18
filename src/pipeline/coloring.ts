@@ -279,7 +279,7 @@ export function cleanInk(ink: Uint8Array, w: number, h: number, r: number, minAr
 }
 
 /** Binary min-heap of merge candidates (cost, region a, region b, versions of a and b). */
-class MergeHeap {
+export class MergeHeap {
   private cost: number[] = []; private data: number[][] = [];
   get size(): number { return this.cost.length; }
   push(c: number, item: number[]): void {

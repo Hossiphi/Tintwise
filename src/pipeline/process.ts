@@ -12,9 +12,10 @@ import { nearestCenter, rng, weightedKmeans } from "./kmeans";
 import { boxAround, cropSize, finalFormat, motifSize, tilePlan } from "./layout";
 import { mixingRecipes } from "./mixing";
 import { placeNumbers } from "./numbers";
+import { absorbNarrowObjects, detectObjects, mergeFragments } from "./objects";
 import { colorStats, mergePalette, sortPalette } from "./palette";
 import {
-  connectedRegions, DETAIL_MIN_MM2, innerDistance, DETAIL_MIN_WIDTH_MM, protectDetails, removeSmallRegions, removeThinParts, restoreSeparations,
+  connectedRegions, DETAIL_AREA_FRACTION, DETAIL_MIN_MM2, innerDistance, DETAIL_MIN_WIDTH_MM, protectDetails, removeSmallRegions, removeThinParts, restoreSeparations,
   smoothEdges,
 } from "./regions";
 
@@ -22,6 +23,8 @@ export type Progress = (fraction: number, text: string) => void;
 
 /** Smallest regular region in mm² per (minimum width in mm)². */
 const AREA_PER_WIDTH2 = { numbers: 1, coloring: 0.8 };
+/** Objects in focus are told apart from this color difference (Lab) on. */
+const OBJECT_FOCUS_THRESHOLD = 8;
 
 /** Light spots enclosed by ink, smaller than `maxArea` and at least 2 × `minRadius` wide (no
  *  hairline gaps): mask with color index + 1 per pixel (0 = no hole) and the colors that occur.
@@ -145,6 +148,7 @@ export function processImage(input: RGBImage, st: Settings, name: string, progre
   const nCand = candidates.length / 3;
   const Lcand = nearestCenter(lab, candidates, nCand).idx;
   const candStats = colorStats(Lcand, nCand, sal, st.focus);
+  // objects (experimental, paint by numbers): the focus decides how finely objects are told apart
   progress(0.35, "Merging colors and smoothing regions");
 
   // there is no separate area setting: the minimum width decides how small a region may be (a
@@ -160,12 +164,115 @@ export function processImage(input: RGBImage, st: Settings, name: string, progre
   const detailMinPx = DETAIL_MIN_MM2 * ppm * ppm;
   let separatedTotal = 0;
 
-  const cleanUp = (L0in: Int32Array, centers: Float32Array): Int32Array => {
+  // objects (experimental, paint by numbers): the focus decides how finely objects are told apart;
+  // objects too narrow for the brush are absorbed by the object around them
+  let objectId: Int32Array | null = null, objectMoved: Uint8Array | null = null, nObjects = 0;
+  let objectDetail: Uint8Array = new Uint8Array(0), objectFocus: Float32Array = new Float32Array(0);
+  let objectLabels: Int32Array | null = null; // final (object, color) label per pixel
+  let objectLab = new Float32Array(0), objectArea = new Float64Array(0), backgroundObject = -1;
+  const objectAdj: Map<number, number>[] = [];
+  if (!coloring) {
+    progress(0.3, "Detecting objects");
+    const o = detectObjects(Lcand, lab, sal, W, H, { focusThreshold: OBJECT_FOCUS_THRESHOLD, backgroundThreshold: 22, focusFrom: 0.2, minAreaPx: 0.5 * ppm * ppm });
+    // narrower than the brush: too small to stand alone (objects inside another one: see there)
+    const a = absorbNarrowObjects(o, W, H, minRadiusPx, detailContrast);
+    objectId = a.id; objectMoved = a.moved; nObjects = new Set(a.id).size;
+    objectDetail = a.details; objectFocus = o.focus;
+    // neighbors of every object with the length of the shared border, and its mean color
+    objectLab = new Float32Array(3 * o.n);
+    const cnt = new Float64Array(o.n);
+    for (let p = 0; p < N; p++) {
+      const j = objectId[p];
+      cnt[j]++;
+      for (let c = 0; c < 3; c++) objectLab[3 * j + c] += lab[3 * p + c];
+      for (const q of [p % W + 1 < W ? p + 1 : -1, p + W < N ? p + W : -1]) {
+        if (q < 0 || objectId[q] === j) continue;
+        const b = objectId[q];
+        objectAdj[j] ??= new Map(); objectAdj[b] ??= new Map();
+        objectAdj[j].set(b, (objectAdj[j].get(b) ?? 0) + 1); objectAdj[b].set(j, (objectAdj[b].get(j) ?? 0) + 1);
+      }
+    }
+    for (let j = 0; j < o.n; j++) if (cnt[j]) for (let c = 0; c < 3; c++) objectLab[3 * j + c] /= cnt[j];
+    objectArea = cnt;
+    // the background: the largest object at the image border
+    for (let x = 0; x < W; x++) for (const p of [x, (H - 1) * W + x]) if (backgroundObject < 0 || cnt[objectId[p]] > cnt[backgroundObject]) backgroundObject = objectId[p];
+    for (let y = 0; y < H; y++) for (const p of [y * W, y * W + W - 1]) if (cnt[objectId[p]] > cnt[backgroundObject]) backgroundObject = objectId[p];
+  }
+
+  const cleanUp = (L0mapped: Int32Array, centers: Float32Array): Int32Array => {
     const n = centers.length / 3;
+    let L0in = L0mapped;
+    if (objectId && objectMoved) {
+      // absorbed objects take the main color of the object that absorbed them
+      const votes = new Map<number, Map<number, number>>();
+      for (let p = 0; p < N; p++) {
+        if (objectMoved[p]) continue;
+        let m = votes.get(objectId[p]);
+        if (!m) { m = new Map(); votes.set(objectId[p], m); }
+        m.set(L0mapped[p], (m.get(L0mapped[p]) ?? 0) + 1);
+      }
+      const main = new Map<number, number>();
+      for (const [o, m] of votes) main.set(o, [...m.entries()].sort((x, y) => y[1] - x[1])[0][0]);
+      L0in = Int32Array.from(L0mapped, (c, p) => (objectMoved![p] && main.has(objectId![p]) ? main.get(objectId![p])! : c));
+      // an object must not vanish in the object around it: an object in front of a much larger one
+      // (the steam in front of the background) does not use that object's main color – neither as
+      // a whole nor in parts (soft edges of the steam that got the lilac of the background). Those
+      // pixels take the object's own main color, or the closest other palette color
+      const swap = new Map<number, [number, number]>();
+      for (const [a, m] of votes) {
+        const adjA = objectAdj[a];
+        if (!adjA || objectArea[a] < minAreaPx) continue;
+        let host = -1, best = -1, total = 0;
+        for (const [b, len] of adjA) { total += len; if (len > best) { best = len; host = b; } }
+        // only an object in front of a much larger one that surrounds it for the most part, not two
+        // parts of one object (cup body and rim); the background counts from a quarter of the border
+        const bgShare = a !== backgroundObject ? adjA.get(backgroundObject) ?? 0 : 0;
+        if (bgShare >= 0.25 * total) host = backgroundObject;
+        else if (host < 0 || objectArea[host] < 4 * objectArea[a] || best < 0.5 * total) continue;
+        const ch = main.get(host);
+        if (ch === undefined || !m.has(ch)) continue;
+        let own = -1, ownCount = 0, sum = 0;
+        for (const [c, cnt] of m) { sum += cnt; if (c !== ch && cnt > ownCount) { ownCount = cnt; own = c; } }
+        let alt = ownCount >= 0.2 * sum ? own : -1;
+        if (alt < 0) {
+          const la = objectLab.subarray(3 * a, 3 * a + 3);
+          let bd = Infinity;
+          for (let c = 0; c < n; c++) {
+            if (c === ch) continue;
+            const d = Math.hypot(centers[3 * c] - la[0], centers[3 * c + 1] - la[1], centers[3 * c + 2] - la[2]);
+            if (d < bd) { bd = d; alt = c; }
+          }
+        }
+        if (alt >= 0) swap.set(a, [ch, alt]);
+      }
+      if (swap.size) L0in = Int32Array.from(L0in, (c, p) => { const s2 = swap.get(objectId![p]); return s2 && s2[0] === c ? s2[1] : c; });
+    }
     const dE = deltaEMatrix(centers, n);
     // protect high-contrast tiny details (mouth, nostril, ...) from smoothing / minimum size
-    let protect = protectDetails(L0in, W, H, dE, n, sal, minAreaPx, minRadiusPx, detailMinPx,
-      0.5 * DETAIL_MIN_WIDTH_MM * ppm, detailContrast);
+    // with objects: away from the focus a protected detail must be at least half as wide as the
+    // brush and have a quarter of the minimum area (no slivers); in the focus, fine details such as
+    // a closed eye or a mouth line stay as before
+    const fineDetail = { minPx: Math.max(detailMinPx, DETAIL_AREA_FRACTION * minAreaPx), radiusPx: 0.5 * DETAIL_MIN_WIDTH_MM * ppm, from: 0.25 };
+    let protect = protectDetails(L0in, W, H, dE, n, sal, minAreaPx, minRadiusPx,
+      objectId ? Math.max(detailMinPx, 0.25 * minAreaPx) : detailMinPx,
+      objectId ? Math.max(0.5 * DETAIL_MIN_WIDTH_MM * ppm, 0.5 * minRadiusPx) : 0.5 * DETAIL_MIN_WIDTH_MM * ppm, detailContrast,
+      objectId ? fineDetail : undefined);
+    if (objectId && objectMoved) {
+      // narrow objects in the focus that lie inside another object and stayed because they stand
+      // out from it (a closed eye: a dark line on a dark face – clear in Lab, less so in ΔE2000)
+      // are details too
+      const main = new Map<number, Map<number, number>>();
+      for (let p = 0; p < N; p++) {
+        const j = objectId[p];
+        if (!objectDetail[j] || objectFocus[j] < fineDetail.from || objectArea[j] < fineDetail.minPx) continue;
+        let m = main.get(j);
+        if (!m) { m = new Map(); main.set(j, m); }
+        m.set(L0in[p], (m.get(L0in[p]) ?? 0) + 1);
+      }
+      const own = new Map<number, number>();
+      for (const [j, m] of main) own.set(j, [...m.entries()].sort((x, y) => y[1] - x[1])[0][0]);
+      for (let p = 0; p < N; p++) if (own.get(objectId[p]) === L0in[p]) protect[p] = 1;
+    }
     let L0 = L0in;
     if (protect.some((v) => v)) {
       // widen details by 1 px: otherwise too fine to paint and for the outline
@@ -188,9 +295,24 @@ export function processImage(input: RGBImage, st: Settings, name: string, progre
     // coloring pages: no finer treatment in the focus (one blur per color instead of two – with
     // many colors this is most of the computing time)
     const s2 = (fine: number, coarse: number) => (coloring ? [0.5 * (fine + coarse), 0.5 * (fine + coarse)] : [fine, coarse]);
-    let L = smoothEdges(L0, W, H, n, ...s2(0.45 * ppm * sm, 0.8 * ppm * sm) as [number, number], t, protect);
+    // with objects, regions are shaped within objects: the labels are (object, color) pairs, so an
+    // object border is a region border even between two areas of the same color
+    let labels = L0, nl = n, labelColor: number[] | null = null;
+    if (objectId) {
+      const key = new Map<number, number>();
+      labelColor = [];
+      labels = new Int32Array(N);
+      for (let p = 0; p < N; p++) {
+        const kk = objectId[p] * n + L0[p];
+        let j = key.get(kk);
+        if (j === undefined) { j = labelColor.length; key.set(kk, j); labelColor.push(L0[p]); }
+        labels[p] = j;
+      }
+      nl = labelColor.length;
+    }
+    let L = smoothEdges(labels, W, H, nl, ...s2(0.45 * ppm * sm, 0.8 * ppm * sm) as [number, number], t, protect);
     L = removeSmallRegions(L, W, H, sal, minAreaPx, minRadiusPx, st.focus, protect);
-    L = smoothEdges(L, W, H, n, ...s2(0.25 * ppm * sm, 0.45 * ppm * sm) as [number, number], t, protect);
+    L = smoothEdges(L, W, H, nl, ...s2(0.25 * ppm * sm, 0.45 * ppm * sm) as [number, number], t, protect);
     L = removeSmallRegions(L, W, H, sal, minAreaPx, minRadiusPx, st.focus, protect);
     // paint by numbers: also thin parts of otherwise wide regions (arms, necks, slivers) must be
     // wide enough for the brush
@@ -199,7 +321,14 @@ export function processImage(input: RGBImage, st: Settings, name: string, progre
       L = removeSmallRegions(L, W, H, sal, minAreaPx, minRadiusPx, st.focus, protect);
     }
     // very light final smoothing (also for the staircase edges of protected details)
-    L = smoothEdges(L, W, H, n, 0.12 * ppm * Math.max(sm, 0.5), 0.12 * ppm * Math.max(sm, 0.5), t);
+    L = smoothEdges(L, W, H, nl, 0.12 * ppm * Math.max(sm, 0.5), 0.12 * ppm * Math.max(sm, 0.5), t);
+    if (labelColor) {
+      // the objects already keep separate what was separate in the original
+      // pieces that an object border cuts off an area of the same color go back to it
+      L = mergeFragments(L, labelColor, W, H, minAreaPx);
+      objectLabels = L;
+      return Int32Array.from(L, (j) => labelColor![j]);
+    }
     // separate same-colored sections again that were separate in the original
     const r = restoreSeparations(L, L0, W, H, dE, n, minAreaPx, detailContrast);
     separatedTotal = r.separated;
@@ -307,16 +436,31 @@ export function processImage(input: RGBImage, st: Settings, name: string, progre
     // drawn outlines that do not lie on a region border (strands, folds) become extra lines that
     // run up to the borders; shapes they enclose get their own number
     const inner = outlines ? innerStrokes(outlines.mask, L, W, H, ppm, st.smoothing) : null;
+    // objects: borders between two objects of the same color are region borders too (lines, and
+    // a number on each side)
+    let objLabels: { J: Int32Array; n: number; color: Int32Array } | null = null;
+    if (objectLabels && !coloring) {
+      const id = new Map<number, number>(), colors: number[] = [];
+      const J = new Int32Array(N);
+      for (let p = 0; p < N; p++) {
+        let j = id.get(objectLabels[p]);
+        if (j === undefined) { j = colors.length; id.set(objectLabels[p], j); colors.push(L[p]); }
+        J[p] = j;
+      }
+      objLabels = { J, n: colors.length, color: Int32Array.from(colors) };
+    }
     if (coloring) {
       progress(0.85, "Counting regions");
       nRegions = connectedRegions(L, W, H).n;
     } else {
       progress(0.8, "Placing numbers");
       ({ numbers, nRegions } = placeNumbers(L, W, H, ppm, 3.5, 9,
-        outlines ? dilate(outlines.mask, W, H) : undefined, inner?.barrier));
+        outlines ? dilate(outlines.mask, W, H) : undefined, inner?.barrier, undefined, undefined, undefined, objLabels?.J));
     }
     progress(0.95, "Tracing outlines");
-    colorOutlinesResult = colorOutlines(L, W, H, kFinal, sigma);
+    colorOutlinesResult = objLabels
+      ? colorOutlines(objLabels.J, W, H, objLabels.n, sigma).map((o) => ({ color: objLabels!.color[o.color], loops: o.loops }))
+      : colorOutlines(L, W, H, kFinal, sigma);
     lineStrokes = inner ? inner.strokes : [];
     lineShapes = outlines ? maskContours(outlines.mask, W, H, Math.max(0.8, 0.15 * ppm)) : [];
   }
@@ -328,6 +472,7 @@ export function processImage(input: RGBImage, st: Settings, name: string, progre
   return {
     name, settings: st, motif: ms, plan, cropBox, W, H, ppm, L, saliency: sal, paletteLab, paletteRgb,
     numbers, nRegions, nLeaders, recipes, outlines: colorOutlinesResult, outlinesUsed: !!outlines, lineStrokes, lineShapes,
+    objects: objectId ?? undefined, nObjects,
     solidShapes: solidLoops, holeShapes: holeLoops,
     note, duration: (performance.now() - t0) / 1000,
   };

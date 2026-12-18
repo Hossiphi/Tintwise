@@ -125,15 +125,15 @@ changed a slider.
 |---|:---:|:---:|:---:|
 | *Paint by numbers:* colors | 10 | 12 | 20 |
 | minimum color distance | 10 ΔE | 8 ΔE | 5 ΔE |
-| minimum width | 5 mm | 3 mm | 1.6 mm |
-| line width / smoothing | 0.25 mm / 3.5 | 0.2 mm / 2 | 0.12 mm / 1 |
+| minimum width | 4 mm | 3 mm | 1.6 mm |
+| line width / smoothing | 0.25 mm / 0.5 | 0.2 mm / 0.5 | 0.12 mm / 0.5 |
 | detail contrast | 25 ΔE | 20 ΔE | 12 ΔE |
 | *Coloring page:* maximum regions | 25 | 40 | 80 |
 | minimum width | 4.5 mm | 3.5 mm | 2.5 mm |
 | line width / smoothing | 2 mm / 3.5 | 1.6 mm / 3 | 1.2 mm / 2.5 |
 | keep strong color edges (detail contrast) | off (35 ΔE) | off (30 ΔE) | on (25 ΔE) |
 
-For the example picture (A4), paint by numbers gives 75, 133 and 241 regions; the coloring page
+For the example picture (A4), paint by numbers gives 118, 171 and 320 regions; the coloring page
 22, 22 and 48 shapes (it reuses the outlines drawn in the picture, so beginner and intermediate
 differ only in line width there). Facial details – eyes with their highlights, nose, mouth – are kept at every
 level.
@@ -199,8 +199,8 @@ immediately, without recomputing.
 ◀ thinner lines disappear under the paint, fine details stay visible ·
 ▶ thicker lines give a bolder look, good for coloring pages and children.
 
-**Line smoothing** – how strongly the borders between regions are smoothed. High-contrast
-details are protected either way.
+**Line smoothing** (0–4, default 0.5) – how strongly the borders between regions are smoothed;
+at 0 they follow the picture as closely as possible. High-contrast details are protected either way.
 ◀ outlines follow the picture closely, with more corners and small bumps ·
 ▶ rounder, calmer outlines; small wiggles and tiny regions disappear.
 

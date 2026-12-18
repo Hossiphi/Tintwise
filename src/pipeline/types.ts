@@ -25,7 +25,7 @@ export interface Settings {
 export const DEFAULT_SETTINGS: Settings = {
   format: "A4", size: "", colors: 20, orientation: "auto", focus: 1.5, minColorDistance: 5,
   detailContrast: 12, minWidth: 1.6, printerMargin: 5, crop: false, cropCenter: null,
-  smoothing: 1, numbers: true, lineWidth: 0.12, detectOutlines: false, colorEdges: false, maxRegions: 80,
+  smoothing: 0.5, numbers: true, lineWidth: 0.12, detectOutlines: false, colorEdges: false, maxRegions: 80,
 };
 
 /** Settings that every template type (tab) keeps separately. */
@@ -44,19 +44,19 @@ export const LEVELS: Level[] = ["beginner", "intermediate", "expert"];
  *  defaults the coloring page was tuned with. */
 export const PROFILES: Record<Level, { numbers: ModeValues; coloring: ModeValues }> = {
   beginner: {
-    numbers: { colors: 10, minColorDistance: 10, lineWidth: 0.25, smoothing: 3.5, minWidth: 5, detailContrast: 25, maxRegions: 80,
+    numbers: { colors: 10, minColorDistance: 10, lineWidth: 0.25, smoothing: 0.5, minWidth: 4, detailContrast: 25, maxRegions: 80,
       detectOutlines: false, colorEdges: false },
     coloring: { colors: 50, minColorDistance: 1, lineWidth: 2, smoothing: 3.5, minWidth: 4.5, detailContrast: 35, maxRegions: 25,
       detectOutlines: true, colorEdges: false },
   },
   intermediate: {
-    numbers: { colors: 12, minColorDistance: 8, lineWidth: 0.2, smoothing: 2, minWidth: 3, detailContrast: 20, maxRegions: 80,
+    numbers: { colors: 12, minColorDistance: 8, lineWidth: 0.2, smoothing: 0.5, minWidth: 3, detailContrast: 20, maxRegions: 80,
       detectOutlines: false, colorEdges: false },
     coloring: { colors: 50, minColorDistance: 1, lineWidth: 1.6, smoothing: 3, minWidth: 3.5, detailContrast: 30, maxRegions: 40,
       detectOutlines: true, colorEdges: false },
   },
   expert: {
-    numbers: { colors: 20, minColorDistance: 5, lineWidth: 0.12, smoothing: 1, minWidth: 1.6, detailContrast: 12, maxRegions: 80,
+    numbers: { colors: 20, minColorDistance: 5, lineWidth: 0.12, smoothing: 0.5, minWidth: 1.6, detailContrast: 12, maxRegions: 80,
       detectOutlines: false, colorEdges: false },
     coloring: { colors: 50, minColorDistance: 1, lineWidth: 1.2, smoothing: 2.5, minWidth: 2.5, detailContrast: 25, maxRegions: 80,
       detectOutlines: true, colorEdges: true },
@@ -95,6 +95,8 @@ export interface Result {
   W: number; H: number; ppm: number;         // template size in pixels, pixels per mm
   L: Int32Array;                             // palette index per template pixel
   saliency: Float32Array;                    // focus map (W × H)
+  objects?: Int32Array;                      // detected objects (W × H, experimental)
+  nObjects: number;
   paletteLab: Float32Array;
   paletteRgb: [number, number, number][];
   numbers: NumberLabel[];

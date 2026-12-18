@@ -11,6 +11,7 @@ self.onmessage = (ev: MessageEvent<WorkerRequest>) => {
   try {
     const result = processImage(req.image, req.settings, req.name, (fraction, text) => post({ type: "progress", fraction, text }));
     const transfer: Transferable[] = [result.L.buffer, result.saliency.buffer];
+    if (result.objects) transfer.push(result.objects.buffer);
     for (const o of result.outlines) for (const l of o.loops) transfer.push(l.buffer);
     for (const l of result.lineStrokes) transfer.push(l.buffer);
     for (const l of [...result.lineShapes, ...result.solidShapes, ...result.holeShapes.flatMap((o) => o.loops)]) transfer.push(l.buffer);
