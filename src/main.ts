@@ -7,6 +7,7 @@ import {
 import { boxAround, cropSize, DIN_FORMATS, fileLabel, finalFormat, motifSizeFor, parseSize, tilePlan } from "./pipeline/layout";
 import { BASE_PAINTS, kmMix, recipeDisplay } from "./pipeline/mixing";
 import { labToRgb } from "./pipeline/color";
+import { cmykToRgbProof, printDeviation, rgbToCmyk } from "./pipeline/cmyk";
 import { focusCanvas, renderToCanvas } from "./render";
 
 type Key = "colors" | "minColorDistance" | "focus" | "detailContrast" | "minArea" | "minWidth" | "printerMargin"
@@ -607,6 +608,7 @@ function refreshTemplate(): void {
 }
 
 function buildPaletteView(res: Result): void {
+  const pct = (v: number) => Math.round(v * 100);
   const hex = (c: [number, number, number]) => `rgb(${c.map((v) => Math.round(v * 255)).join(",")})`;
   const head = BASE_PAINTS.map((p, j) => {
     const unit = BASE_PAINTS.map((_, i) => (i === j ? 1 : 0));
@@ -620,12 +622,17 @@ function buildPaletteView(res: Result): void {
       const sign = !e || e === "+" ? "" : rec.direction[j] === 1 ? "+" : rec.direction[j] === -1 ? "−" : "";
       return `<td>${e}${sign}</td>`;
     }).join("");
+    const cmyk = rgbToCmyk(c), dev = printDeviation(c);
+    const title = `Printed in CMYK as C ${pct(cmyk[0])} · M ${pct(cmyk[1])} · Y ${pct(cmyk[2])} · K ${pct(cmyk[3])} %`
+      + (dev > 6 ? " – outside the printable range, the printed swatch is duller than on screen" : "");
     return `<tr><td><div class="swatch" style="background:${hex(c)};color:${light ? "#000" : "#fff"}">${i + 1}</div></td>
-      <td><div class="mix" style="background:${hex(rec.rgb)}"></div></td>${cells}</tr>`;
+      <td><div class="mix" style="background:${hex(rec.rgb)}"></div></td>
+      <td title="${title}"><div class="mix" style="background:${hex(cmykToRgbProof(cmyk))}">${dev > 6 ? "!" : ""}</div></td>${cells}</tr>`;
   }).join("");
-  $("paletteView").innerHTML = `<table><thead><tr><th>No.</th><th>Mix</th>${head}</tr></thead><tbody>${rows}</tbody>
+  $("paletteView").innerHTML = `<table><thead><tr><th>No.</th><th>Mix</th><th>Print</th>${head}</tr></thead><tbody>${rows}</tbody>
     <caption>Liquitex Basics acrylics · numbers = parts by volume · + = a trace · 4+ / 4− = a little more / less than 4 parts ·
-    Mix = simulated result of the recipe (guide values – test-mix a small amount first)</caption></table>`;
+    Mix = simulated result of the recipe (guide values – test-mix a small amount first) ·
+    Print = expected look of the swatch in the CMYK PDF on a standard press (! = outside the printable range)</caption></table>`;
 }
 
 // ------------------------------------------------------------------ PDF
@@ -650,7 +657,7 @@ async function savePdf(): Promise<void> {
   await new Promise((r) => setTimeout(r, 30));
   try {
     const { buildPdf } = await import("./pdf");
-    const doc = buildPdf(res, style());
+    const doc = buildPdf(res, style(), handle ? handle.name : name);
     if (handle) {
       const writable = await (handle as unknown as { createWritable: () => Promise<FileSystemWritableFileStream> }).createWritable();
       await writable.write(doc.output("blob"));
@@ -688,7 +695,7 @@ if (params.has("test")) {
       png: (name: string) => (views[name] as HTMLCanvasElement).toDataURL("image/png").split(",")[1],
       pdfBase64: async () => {
         const { buildPdf } = await import("./pdf");
-        return buildPdf(result!, style()).output("datauristring").split(",")[1];
+        return buildPdf(result!, style(), "test.pdf").output("datauristring").split(",")[1];
       },
       summary: () => result && { colors: result.paletteRgb.length, regions: result.nRegions, pages: result.plan.tiles.length, duration: result.duration },
     },

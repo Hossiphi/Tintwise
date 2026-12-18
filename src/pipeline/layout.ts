@@ -12,6 +12,7 @@ export const DIN_FORMATS: Record<string, [number, number]> = {
 
 export const PAPER_MM: [number, number] = [210, 297]; // output is always A4
 export const HEADER_MM = 8; // header line on every template page
+export const FOOTER_MM = 4; // footer line (file name, page number) on every page
 export const OVERLAP_MM = 10; // glue strip between two parts of a multi-page template
 
 const UNITS_MM: Record<string, number> = { mm: 1, cm: 10, in: 25.4, inch: 25.4, inches: 25.4, '"': 25.4 };
@@ -97,7 +98,7 @@ export function tilePlan(dw: number, dh: number, printerMargin: number, overlap 
   let best: { count: number; landscape: boolean; nx: number; ny: number; aw: number; ah: number } | null = null;
   for (const landscape of [false, true]) {
     const [pw, ph] = paperSize(landscape);
-    const aw = pw - 2 * printerMargin, ah = ph - 2 * printerMargin - HEADER_MM;
+    const aw = pw - 2 * printerMargin, ah = ph - 2 * printerMargin - HEADER_MM - FOOTER_MM;
     const nx = dw <= aw + 1e-6 ? 1 : Math.ceil((dw - overlap) / (aw - overlap));
     const ny = dh <= ah + 1e-6 ? 1 : Math.ceil((dh - overlap) / (ah - overlap));
     if (!best || nx * ny < best.count) best = { count: nx * ny, landscape, nx, ny, aw, ah };

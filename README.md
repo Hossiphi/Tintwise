@@ -7,7 +7,7 @@
 **Turn any picture into a printable paint-by-numbers template or coloring page, with mixing recipes for seven acrylic paints.**
 
 Tintwise reduces an image to a small set of paintable colors, draws smooth numbered outlines,
-and creates a print-ready PDF. The PDF contains the template at actual size, a color palette
+and creates a print-ready CMYK PDF. The PDF contains the template at actual size, a color palette
 with mixing recipes, and a painted example picture. It runs completely in your browser: your
 picture is processed locally and never uploaded.
 
@@ -51,6 +51,9 @@ fit into the printable area of an A4 sheet, the template is printed on two pages
   small for a number get a thin leader line.
 - **Mixing recipes** for every palette color from seven Liquitex Basics acrylics (see below).
   A spectral pigment-mixing model computes them.
+- **Print-ready CMYK PDF.** All colors are separated for a standard printing press, so the printed
+  palette matches the screen as closely as the inks allow. Every page shows the file name and the
+  page number.
 - **Live preview** that updates after every change, explanations on mouse-over, drag & drop,
   light and dark mode.
 
@@ -242,12 +245,21 @@ and the template parts are centered on the sheet.
 
 ## The PDF
 
+All colors are in **CMYK**, ready for a print shop: the colors are separated for ISO Coated v2
+(FOGRA39), the usual standard for coated paper in Europe, with relative colorimetric intent and
+black point compensation, so the palette prints as close to the screen colors as the inks allow.
+Very bright screen colors (pure green, blue or cyan) are outside what a printer can reproduce and
+print duller; the *Print* column of the *Color Palette* view shows the expected printed color and
+marks such colors with **!**. Lines, numbers and text use black ink only, so they stay crisp and
+neutral. The footer of every page shows the file name and the page number.
+
 1. **Template.** Outlines and numbers at actual size. Large motifs are split into framed parts
    with a small overview map in the header. The overlapping area is printed in gray on both
    neighboring parts. To assemble them, lay the gray strips on top of each other so the lines
    match, then glue.
 2. **Palette.** A table with one row per template color and one column per paint.
-3. **Example picture.** The painted result without outlines, fitted onto one page.
+3. **Example picture.** The painted result without outlines, fitted onto one page, as sharp vector
+   areas.
 
 ## How it works
 
@@ -268,7 +280,12 @@ Everything runs in a Web Worker in your browser:
 6. **Mixing recipes.** A spectral Kubelka-Munk model (400–700 nm) with estimated reflectance
    curves of the seven pigments searches more than 100,000 simple recipes for each palette color.
    It then fine-tunes them to suggest more/less corrections.
-7. **PDF.** Generated in the browser with [jsPDF](https://github.com/parallax/jsPDF).
+7. **PDF.** Generated in the browser with [jsPDF](https://github.com/parallax/jsPDF). For the CMYK
+   separation, a press model stands in for an ICC profile: the measured solids and overprints of
+   ISO 12647-2 / FOGRA39, dot gain and a Demichel mix of the 16 ink combinations. For every color,
+   the C, M and Y that print closest to it are searched for each amount of black; then 75 % of
+   the largest possible black is used (gray component replacement), within a total ink limit of
+   320 %.
 
 ## Development
 
@@ -302,6 +319,7 @@ src/pipeline/              the image processing pipeline
   contours.ts              vector outlines
   numbers.ts               number placement
   mixing.ts                paints and mixing recipes
+  cmyk.ts                  CMYK separation for the PDF
   layout.ts                formats, motif size, page tiling
 public/                    icon and example picture served with the site
 assets/                    app icon (icon.svg / .png / .ico) and make_icon.py, which draws it
