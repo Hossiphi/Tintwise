@@ -147,6 +147,55 @@ input.invalid { border-color: #d8473b; }
 .primary:disabled { opacity: 0.45; cursor: default; }
 .secondary { background: transparent; border: 1px solid var(--border); }
 
+/* project summary: the required choices (painter, final size) stay in sight */
+.setup-card {
+  margin-top: 16px; padding: 2px 14px 12px; border: 2px solid var(--accent); border-radius: 12px; background: var(--card);
+}
+.setup-card h2 { margin-top: 12px; color: var(--accent); }
+.setup-card.missing { border-color: #d8473b; }
+.sc-row { display: flex; justify-content: space-between; gap: 10px; font-size: 14px; margin: 4px 0; }
+.sc-row span { color: var(--muted); white-space: nowrap; }
+.sc-row b { text-align: right; }
+.setup-card .info { margin: 6px 0 10px; }
+.setup-card button.secondary { width: 100%; padding: 8px; border-radius: 9px; cursor: pointer; }
+
+/* less frequently needed settings, collapsed */
+details.more { margin-top: 16px; border-top: 1px solid var(--border); padding-top: 6px; }
+details.more summary {
+  cursor: pointer; padding: 8px 0; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* setup dialog, shown for every new picture */
+dialog.setup {
+  width: min(720px, calc(100vw - 24px)); max-height: calc(100vh - 24px); padding: 22px 26px; border: 1px solid var(--border);
+  border-radius: 16px; background: var(--panel); color: var(--text); box-shadow: 0 20px 60px rgba(0, 0, 0, 0.35);
+}
+dialog.setup::backdrop { background: rgba(0, 0, 0, 0.45); backdrop-filter: blur(2px); }
+dialog.setup .title { margin: 0 0 4px; font-size: 20px; letter-spacing: 0; text-transform: none; color: var(--text); }
+.step { display: flex; align-items: center; gap: 10px; margin: 18px 0 6px; font-size: 16px; font-weight: 700; }
+.step .num {
+  display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 50%;
+  background: var(--accent); color: var(--accent-text); font-size: 14px; flex: none;
+}
+.levels { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 8px 0; }
+.levels button {
+  display: flex; flex-direction: column; gap: 4px; padding: 12px; text-align: left; cursor: pointer;
+  border: 2px solid var(--border); border-radius: 12px; background: var(--card);
+}
+.levels button b { font-size: 15px; }
+.levels button span { font-size: 12.5px; color: var(--muted); line-height: 1.35; }
+.levels button:hover { border-color: var(--accent); }
+.levels button.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: var(--card); background: color-mix(in srgb, var(--card), var(--accent) 10%); }
+.setup-size { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; align-items: start; }
+.setup-preview { text-align: center; }
+.setup-preview canvas { width: 100%; height: 230px; border-radius: 10px; background: var(--stage); }
+.setup-preview .info { margin: 6px 0 0; }
+.setup-preview .info.warn { color: #c0612b; }
+.dlg-actions { display: flex; align-items: center; justify-content: flex-end; gap: 14px; margin-top: 18px; }
+.dlg-actions .missing { font-size: 13px; color: #d8473b; }
+.dlg-actions .primary { padding: 10px 22px; border-radius: 9px; cursor: pointer; }
+
 /* ---------- main area ---------- */
 main { flex: 1; display: flex; flex-direction: column; min-width: 0; padding: 14px 16px 10px; gap: 10px; }
 .topbar { display: flex; align-items: center; gap: 12px; }
@@ -198,4 +247,5 @@ main { flex: 1; display: flex; flex-direction: column; min-width: 0; padding: 14
   #app { flex-direction: column; height: auto; }
   .sidebar { width: 100%; border-right: none; }
   main { height: 80vh; }
+  .levels, .setup-size { grid-template-columns: 1fr; }
 }

@@ -15,8 +15,8 @@ picture is processed locally and never uploaded.
 
 ## Example
 
-`input/chibi-example.png` with the defaults (motif A4, 20 colors). Click **Try the example
-picture** in the app to reproduce it.
+`input/chibi-example.png` with level *Expert* and motif A4 (20 colors). Click **Try the example
+picture** in the app and choose these in the setup dialog to reproduce it.
 
 | Original | Template | Example picture | Palette |
 |:---:|:---:|:---:|:---:|
@@ -28,6 +28,12 @@ fit into the printable area of an A4 sheet, the template is printed on two pages
 
 ## Features
 
+- **Made for the person who paints it.** Choose *Beginner*, *Intermediate* or *Expert*, and all
+  settings are set accordingly: the higher the level, the more colors, the smaller and finer the
+  regions and the thinner the lines. You can still fine-tune everything with sliders.
+- **Asks for what matters.** For every new picture, a short setup asks who will paint it and how
+  large the finished painting will be, with a preview of how the picture fits the format. The
+  *Your project* card keeps both choices in sight.
 - **Any motif size, always printed on A4.** Choose the final size of the painting as a DIN
   format (A0–A6, B0–B6) or as a custom size in cm or inches, since canvases often come in non-DIN
   sizes such as 40 × 50 cm or 16 × 20 in. Portrait and landscape are both supported. By default
@@ -92,21 +98,45 @@ The recipes come from a simulation and are guide values, so test-mix a small amo
 1. Open **https://hossiphi.github.io/Tintwise/**.
 2. Drop a picture onto the page or click the drop area to choose one, or click
    **Try the example picture**.
-3. Choose the *Paint by numbers* or *Coloring page* tab at the top of the sidebar, the final
-   size – a DIN format or *Custom size* in cm or inches – and the orientation, then adjust the
-   sliders. In the *Original Image* view you can drag the crop frame to choose the part of the picture
+3. The setup dialog opens. Choose who will paint the picture (*Beginner*, *Intermediate* or
+   *Expert*) and the final size – a DIN format or *Custom size* in cm or inches – with orientation
+   and crop, then click **Create template**. You can change both later with **Change painter &
+   size …** in the *Your project* card.
+4. Choose the *Paint by numbers* or *Coloring page* tab at the top of the sidebar, then adjust the
+   sliders if you like; the less frequently needed ones are under *More settings*. In the *Original Image* view you can drag the crop frame to choose the part of the picture
    (double-click it for the automatic crop again). Hover over a setting to see what it does. The preview recomputes after
    every change, which takes a few seconds. Switch between *Original Image* (crop area marked),
    *Focus Map*, *Template*, *Color Palette* and *Colored Template* at the top.
-4. Click **Save PDF …**. In Chrome and Edge you choose folder and file name, other browsers
+5. Click **Save PDF …**. In Chrome and Edge you choose folder and file name, other browsers
    download the file.
-5. Print at **100 % / actual size**, not "fit to page", so the motif keeps its exact size.
+6. Print at **100 % / actual size**, not "fit to page", so the motif keeps its exact size.
 
 ## Options explained
 
 In the app, hover over a setting (or its ⓘ) to see the same explanation, including what happens
 when you move a slider to the left or to the right. All examples below use the example picture
-with the defaults (motif A4, 20 colors) and change one setting at a time.
+with level *Expert* and motif A4 (20 colors) and change one setting at a time.
+
+**Who will paint it (artist level).** Sets the defaults of all sliders, in both tabs. **Reset sliders
+to the level defaults** goes back to them; the *Your project* card shows "adjusted" once you have
+changed a slider.
+
+| | Beginner | Intermediate | Expert |
+|---|:---:|:---:|:---:|
+| *Paint by numbers:* colors | 10 | 12 | 20 |
+| minimum color distance | 10 ΔE | 8 ΔE | 5 ΔE |
+| minimum width | 5 mm | 3 mm | 1.6 mm |
+| line width / smoothing | 0.25 mm / 3.5 | 0.2 mm / 2 | 0.12 mm / 1 |
+| detail contrast | 25 ΔE | 20 ΔE | 12 ΔE |
+| *Coloring page:* maximum regions | 25 | 40 | 80 |
+| minimum width | 4.5 mm | 3.5 mm | 2.5 mm |
+| line width / smoothing | 2 mm / 3.5 | 1.6 mm / 3 | 1.2 mm / 2.5 |
+| keep strong color edges (detail contrast) | off (35 ΔE) | off (30 ΔE) | on (25 ΔE) |
+
+For the example picture (A4), paint by numbers gives 75, 133 and 241 regions; the coloring page
+22, 22 and 48 shapes (it reuses the outlines drawn in the picture, so beginner and intermediate
+differ only in line width there). Facial details – eyes with their highlights, nose, mouth – are kept at every
+level.
 
 **Paint by numbers / Coloring page.** Two tabs, each keeps its own settings. *Paint by numbers*
 gives a classic template with numbered regions and light gray lines that disappear under the
@@ -174,18 +204,19 @@ details are protected either way.
 ◀ outlines follow the picture closely, with more corners and small bumps ·
 ▶ rounder, calmer outlines; small wiggles and tiny regions disappear.
 
-**Final size.** The size of the finished painting: a DIN format, or *Custom size* to enter
+**Final size** (setup dialog). The size of the finished painting: a DIN format, or *Custom size* to enter
 width × height in cm or inches – canvases often come in non-DIN sizes such as 40 × 50 cm or
 16 × 20 in. Larger sizes give more and finer regions. Printing is always on A4; larger motifs are
 split across several pages.
 
-**Orientation.** *Auto* follows the picture (a custom size is used exactly as entered).
+**Orientation** (setup dialog). *Auto* follows the picture (a custom size is used exactly as entered).
 *Portrait* and *Landscape* turn the final format accordingly.
 
-**Crop to fill the format** (off by default). On: the picture is cropped so that it fills the format exactly, like a
+**Crop to fill the format** (setup dialog, off by default). On: the picture is cropped so that it fills the format exactly, like a
 canvas – automatically around the image focus, or wherever you drag the frame in the *Original Image*
 view (double-click the frame for the automatic crop again). Off: the whole picture is kept and fitted into the format – the
-motif gets smaller when the aspect ratios differ.
+motif gets smaller when the aspect ratios differ. The preview in the setup dialog shows the format as a sheet with the picture
+in it, and warns when part of the format would stay empty.
 
 <img src="docs/options/crop.png" width="760">
 
@@ -215,26 +246,22 @@ background.
 <img src="docs/options/focus.png" width="760">
 
 **Detail contrast** – small, high-contrast details such as eye highlights, eyelashes, the nose
-or the mouth are kept even when they are smaller than the minimum size, down to a tenth of the
-minimum area. On a coloring page with drawn outlines it also decides which color edges keep a line
+or the mouth are kept even when they are narrower or smaller than the minimum width allows. On a
+coloring page with drawn outlines it also decides which color edges keep a line
 of their own (see *Keep strong color edges*).
 ◀ more details are kept, even faint ones, which means more tiny regions ·
 ▶ only very strong details are kept, which gives a cleaner template.
 
 <img src="docs/options/detail_contrast.png" width="760">
 
-**Minimum area** (mm²) – the smallest regular region. Smaller regions are merged into their
-neighbors. It mainly affects the background, because high-contrast details are protected. Below
-about 5 mm² it changes little, because smoothing already removes the tiniest regions.
-◀ smaller regions are allowed: more detail, more tiny regions to paint ·
-▶ small regions are merged: fewer, larger regions that are easier to paint.
-
-<img src="docs/options/min_area.png" width="760">
-
-**Minimum width** (mm) – the narrowest regular region. Narrower strips are merged into their
-neighbors (high-contrast details excepted).
-◀ thin strips are allowed: finer lines, but harder to paint ·
-▶ only wide regions, comfortable for thicker brushes.
+**Minimum width** (mm) – how wide every part of a region must be, roughly the width of the brush
+or pencil that will be used. This is what makes a template easy or hard to paint, so there is no
+separate setting for the area: a region must be wide enough for the brush *everywhere* – thin
+strips, thin arms and narrow necks of otherwise large regions are given to the neighboring
+regions, and regions too small for a brush stroke (less than about the square of the width)
+disappear. High-contrast details are excepted.
+◀ finer brushes: thin strips and small regions are allowed, more detail ·
+▶ thicker brushes: only wide regions, easier to paint.
 
 <img src="docs/options/min_width.png" width="760">
 
@@ -270,9 +297,14 @@ Everything runs in a Web Worker in your browser:
 2. **Edge-preserving smoothing.** Bilateral filtering, slightly stronger in the background.
 3. **Color reduction.** Focus-weighted k-means in CIELAB finds 100 candidate colors. These are
    merged by CIEDE2000 distance: barely distinguishable nuances first, then the most similar
-   pairs, with only a damped influence of area and focus.
+   pairs, with only a damped influence of area and focus. Merging can chain colors through soft
+   gradients (white – steam – lilac), so finally every candidate color whose palette color is
+   clearly not the closest moves to the closest one, with lightness differences counting double:
+   the white rim of a cup joins the cream cup instead of the lilac background, and the cup keeps its
+   outline.
 4. **Region cleanup.** Edges are smoothed by blurring and re-assigning the color masks. Regions
-   too small or too narrow to paint are dissolved into their neighbors. High-contrast details are
+   too small to paint, and every part of a region narrower than the minimum width (thin arms,
+   narrow necks), are dissolved into their neighbors. High-contrast details are
    protected, and separations that existed in the original are restored.
 5. **Vectorization.** Marching squares on signed per-color fields give smooth contours, so
    neighboring regions share exactly one line. Numbers are placed at the largest inscribed

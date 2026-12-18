@@ -234,6 +234,35 @@ export function removeSmallRegions(L: Int32Array, w: number, h: number, sal: Flo
   return L;
 }
 
+/** Removes the parts of regions that are narrower than the minimum width, even when the rest of
+ *  the region is wide (a thin arm, a narrow neck, a sliver along a border): a pixel stays only if
+ *  a circle of the minimum width that lies completely inside its region covers it – the parts a
+ *  brush of that width can reach. The other pixels go to the nearest remaining region.
+ *  Protected high-contrast details are kept. */
+export function removeThinParts(L: Int32Array, w: number, h: number, minRadiusPx: number, protect?: Uint8Array,
+  maxIter = 2): Int32Array {
+  if (minRadiusPx <= 1) return L;
+  const r2 = minRadiusPx * minRadiusPx;
+  for (let it = 0; it < maxIter; it++) {
+    const inner = innerDistance(L, w, h);
+    // centers of circles that fit into their region
+    const center = new Uint8Array(w * h);
+    for (let p = 0; p < center.length; p++) if (inner[p] + 0.5 >= minRadiusPx) center[p] = 1;
+    const { dist2, nearest } = edt(center, w, h);
+    const keep = new Uint8Array(w * h);
+    let removed = 0, anyKeep = false;
+    for (let p = 0; p < keep.length; p++) {
+      if ((protect && protect[p]) || (dist2[p] <= r2 && L[nearest[p]] === L[p])) { keep[p] = 1; anyKeep = true; } else removed++;
+    }
+    if (!removed || !anyKeep) break;
+    const near = edt(keep, w, h).nearest;
+    const next = new Int32Array(L.length);
+    for (let p = 0; p < L.length; p++) next[p] = keep[p] ? L[p] : L[near[p]];
+    L = next;
+  }
+  return L;
+}
+
 /** Finds regions that combine several same-colored sections which were separate in the
  *  original (e.g. two corners came close and smoothing closed the gap) and re-opens the
  *  separation with the original separating color. */

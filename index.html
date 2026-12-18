@@ -29,8 +29,21 @@
         </label>
         <button class="link" id="example">Try the example picture</button>
 
+        <section class="setup-card" id="setupCard">
+          <h2>Your project</h2>
+          <div class="sc-row"><span>Painted by</span><b id="scLevel">–</b></div>
+          <div class="sc-row"><span>Final size</span><b id="scSize">–</b></div>
+          <p class="info" id="sizeInfo"></p>
+          <button class="secondary" id="openSetup">Change painter &amp; size …</button>
+        </section>
+
         <section>
-          <h2>Template</h2>
+          <h2>Adjust</h2>
+          <div id="mainSliders"></div>
+        </section>
+
+        <details class="more" id="more">
+          <summary>More settings</summary>
           <label class="switch" data-tip="outlines">
             <input type="checkbox" id="detectOutlines" />
             <span class="track"></span>
@@ -41,44 +54,12 @@
             <span class="track"></span>
             <span>Keep strong color edges <span class="i">i</span></span>
           </label>
-          <div id="lineSliders"></div>
-        </section>
-
-        <section>
-          <h2>Motif</h2>
-          <div class="label" data-tip="size">Final size <span class="i">i</span></div>
-          <div class="seg" id="sizeMode" data-tip="size">
-            <button data-v="din" class="on">DIN format</button><button data-v="custom">Custom size</button>
-          </div>
-          <div class="row" id="dinRow" data-tip="size">
-            <span>Format</span>
-            <select id="format"></select>
-          </div>
-          <div class="row custom" id="customRow" data-tip="size" hidden>
-            <input id="customW" type="text" inputmode="decimal" value="40" />
-            <span class="times">×</span>
-            <input id="customH" type="text" inputmode="decimal" value="50" />
-            <div class="seg small" id="unit">
-              <button data-v="cm" class="on">cm</button><button data-v="in">in</button>
-            </div>
-          </div>
-          <div class="label" data-tip="orientation">Orientation <span class="i">i</span></div>
-          <div class="seg" id="orientation" data-tip="orientation">
-            <button data-v="auto" class="on">Auto</button><button data-v="portrait">Portrait</button><button data-v="landscape">Landscape</button>
-          </div>
-          <label class="switch" data-tip="crop">
-            <input type="checkbox" id="crop" />
-            <span class="track"></span>
-            <span>Crop to fill the format <span class="i">i</span></span>
-          </label>
-          <p class="info" id="sizeInfo"></p>
-        </section>
-
-        <div id="sliders"></div>
+          <div id="advancedSliders"></div>
+        </details>
 
         <div class="actions">
           <button id="save" class="primary" disabled>Save PDF …</button>
-          <button id="reset" class="secondary">Reset to defaults</button>
+          <button id="reset" class="secondary">Reset sliders to the level defaults</button>
           <p class="hint">Everything runs locally in your browser – your picture is not uploaded.</p>
           <p class="hint"><a href="https://github.com/Hossiphi/Tintwise" target="_blank" rel="noopener">Source on GitHub</a></p>
         </div>
@@ -107,6 +88,55 @@
         <footer class="status" id="status"></footer>
       </main>
     </div>
+    <dialog class="setup" id="setup">
+      <h2 class="title">Set up your template</h2>
+      <p class="hint">These two choices decide how the template turns out – please check them for every picture.</p>
+      <div class="step"><span class="num">1</span>Who will paint it?</div>
+      <div class="levels" id="level">
+        <button data-v="beginner"><b>Beginner</b><span>Children and first-timers: few colors, large regions, bold lines</span></button>
+        <button data-v="intermediate"><b>Intermediate</b><span>Some practice: a balanced amount of colors and detail</span></button>
+        <button data-v="expert"><b>Expert</b><span>Experienced painters: many colors, small regions, fine details</span></button>
+      </div>
+      <div class="step"><span class="num">2</span>How large will the finished painting be?</div>
+      <p class="hint">Measure your canvas or paper: the template is printed at exactly this size (split across A4 sheets if needed).</p>
+      <div class="setup-size">
+        <div class="setup-controls">
+          <div class="seg" id="sizeMode">
+            <button data-v="din" class="on">DIN format</button><button data-v="custom">Custom size</button>
+          </div>
+          <div class="row" id="dinRow">
+            <span>Format</span>
+            <select id="format"><option value="" disabled selected>Choose …</option></select>
+          </div>
+          <div class="row custom" id="customRow" hidden>
+            <input id="customW" type="text" inputmode="decimal" value="40" />
+            <span class="times">×</span>
+            <input id="customH" type="text" inputmode="decimal" value="50" />
+            <div class="seg small" id="unit">
+              <button data-v="cm" class="on">cm</button><button data-v="in">in</button>
+            </div>
+          </div>
+          <div class="label">Orientation</div>
+          <div class="seg" id="orientation">
+            <button data-v="auto" class="on">Auto</button><button data-v="portrait">Portrait</button><button data-v="landscape">Landscape</button>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="crop" />
+            <span class="track"></span>
+            <span>Crop to fill the format</span>
+          </label>
+          <p class="hint">On: the picture fills the format like a canvas (you can move the crop frame later in the <i>Original Image</i> view). Off: the whole picture is kept and may leave a border.</p>
+        </div>
+        <div class="setup-preview">
+          <canvas id="setupPreview"></canvas>
+          <p class="info" id="setupInfo"></p>
+        </div>
+      </div>
+      <div class="dlg-actions">
+        <span class="missing" id="setupMissing"></span>
+        <button class="primary" id="setupOk">Create template</button>
+      </div>
+    </dialog>
     <div class="tooltip" id="tooltip" hidden></div>
     <script type="module" src="./src/main.ts"></script>
   </body>

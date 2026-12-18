@@ -14,10 +14,14 @@ import { mixingRecipes } from "./mixing";
 import { placeNumbers } from "./numbers";
 import { colorStats, mergePalette, sortPalette } from "./palette";
 import {
-  connectedRegions, DETAIL_MIN_MM2, innerDistance, DETAIL_MIN_WIDTH_MM, protectDetails, removeSmallRegions, restoreSeparations, smoothEdges,
+  connectedRegions, DETAIL_MIN_MM2, innerDistance, DETAIL_MIN_WIDTH_MM, protectDetails, removeSmallRegions, removeThinParts, restoreSeparations,
+  smoothEdges,
 } from "./regions";
 
 export type Progress = (fraction: number, text: string) => void;
+
+/** Smallest regular region in mm² per (minimum width in mm)². */
+const AREA_PER_WIDTH2 = { numbers: 1, coloring: 0.8 };
 
 /** Light spots enclosed by ink, smaller than `maxArea` and at least 2 × `minRadius` wide (no
  *  hairline gaps): mask with color index + 1 per pixel (0 = no hole) and the colors that occur.
@@ -143,7 +147,9 @@ export function processImage(input: RGBImage, st: Settings, name: string, progre
   const candStats = colorStats(Lcand, nCand, sal, st.focus);
   progress(0.35, "Merging colors and smoothing regions");
 
-  const minAreaPx = st.minArea * ppm * ppm;
+  // there is no separate area setting: the minimum width decides how small a region may be (a
+  // region must offer a little more room than one brush dab of that width)
+  const minAreaPx = (coloring ? AREA_PER_WIDTH2.coloring : AREA_PER_WIDTH2.numbers) * st.minWidth ** 2 * ppm * ppm;
   // coloring page from line art: the shapes come from the lines, the colors only have to be
   // found – so the colors are computed finely (small details such as a heart keep their color)
   const lineArt = coloring && !!outlines;
@@ -186,6 +192,12 @@ export function processImage(input: RGBImage, st: Settings, name: string, progre
     L = removeSmallRegions(L, W, H, sal, minAreaPx, minRadiusPx, st.focus, protect);
     L = smoothEdges(L, W, H, n, ...s2(0.25 * ppm * sm, 0.45 * ppm * sm) as [number, number], t, protect);
     L = removeSmallRegions(L, W, H, sal, minAreaPx, minRadiusPx, st.focus, protect);
+    // paint by numbers: also thin parts of otherwise wide regions (arms, necks, slivers) must be
+    // wide enough for the brush
+    if (!coloring) {
+      L = removeThinParts(L, W, H, minRadiusPx, protect);
+      L = removeSmallRegions(L, W, H, sal, minAreaPx, minRadiusPx, st.focus, protect);
+    }
     // very light final smoothing (also for the staircase edges of protected details)
     L = smoothEdges(L, W, H, n, 0.12 * ppm * Math.max(sm, 0.5), 0.12 * ppm * Math.max(sm, 0.5), t);
     // separate same-colored sections again that were separate in the original

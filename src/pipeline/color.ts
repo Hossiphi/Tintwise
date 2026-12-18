@@ -60,8 +60,8 @@ export function imageToLab(rgb: Float32Array): Float32Array {
   return out;
 }
 
-/** CIEDE2000 color difference (perceptual). */
-export function deltaE2000(L1: number, a1: number, b1: number, L2: number, a2: number, b2: number): number {
+/** CIEDE2000 color difference (perceptual). `kL` < 1 weights lightness differences more. */
+export function deltaE2000(L1: number, a1: number, b1: number, L2: number, a2: number, b2: number, kL = 1): number {
   const rad = Math.PI / 180;
   const C1 = Math.hypot(a1, b1), C2 = Math.hypot(a2, b2);
   const Cm7 = ((C1 + C2) / 2) ** 7;
@@ -91,7 +91,7 @@ export function deltaE2000(L1: number, a1: number, b1: number, L2: number, a2: n
   const Sc = 1 + 0.045 * Cpm;
   const Sh = 1 + 0.015 * Cpm * T;
   const Rt = -Math.sin(2 * dtheta * rad) * Rc;
-  const v = (dLp / Sl) ** 2 + (dCp / Sc) ** 2 + (dHp / Sh) ** 2 + Rt * (dCp / Sc) * (dHp / Sh);
+  const v = (dLp / (kL * Sl)) ** 2 + (dCp / Sc) ** 2 + (dHp / Sh) ** 2 + Rt * (dCp / Sc) * (dHp / Sh);
   return Math.sqrt(Math.max(v, 0));
 }
 

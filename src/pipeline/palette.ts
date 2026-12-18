@@ -2,6 +2,12 @@
 
 import { deltaE2000 } from "./color";
 
+/** Final assignment of every color to a palette color: lightness differences count double (kL
+ *  of ΔE2000), because light and dark carry the shapes. */
+const VALUE_KL = 0.5;
+/** A color moves to another palette color only if that is closer by more than this (ΔE). */
+const REMAP_MARGIN = 3;
+
 export interface ColorStats { weight: Float64Array; area: Float64Array; focusValue: Float64Array }
 
 export function colorStats(L: Int32Array, n: number, sal: Float32Array, focus: number): ColorStats {
@@ -21,6 +27,8 @@ export function colorStats(L: Int32Array, n: number, sal: Float32Array, focus: n
  *  Phase B: while there are more than kMax, merge the pair with the lowest cost. The cost is
  *           dominated by the color distance (fine nuances first); area and focus only have a
  *           damped influence, so similar tones merge before the background is simplified.
+ *  Finally, colors whose group ended up with a clearly unsuitable palette color are moved to the
+ *  closest one (see below).
  *  Returns the mapping old -> new index, the new centers and why merging stopped. */
 export function mergePalette(centersIn: Float32Array, stats: ColorStats, kMax: number, minDistance: number, focus: number):
   { mapping: Int32Array; centers: Float32Array; reason: "distance" | "count" } {
@@ -67,9 +75,24 @@ export function mergePalette(centersIn: Float32Array, stats: ColorStats, kMax: n
   const reason = active.length < kMax ? "distance" : "count";
   const newIndex = new Int32Array(m).fill(-1);
   active.forEach((a, i) => (newIndex[a] = i));
-  const mapping = Int32Array.from(group, (g) => newIndex[g]);
   const out = new Float32Array(active.length * 3);
   active.forEach((a, i) => out.set(centers.subarray(3 * a, 3 * a + 3), 3 * i));
+  // merging pairwise can chain colors through gradients (white – steam – lilac), so a color may end
+  // up in a group whose final color is clearly not the closest – e.g. the white rim of a cup gets the
+  // lilac of the background, and the cup loses its outline. Such colors go to the closest palette
+  // color (a white rim to the cream cup); near ties stay, so soft gradients are not split anew
+  const mapping = Int32Array.from(group, (g) => newIndex[g]);
+  const dv = (i: number, j: number) =>
+    deltaE2000(centersIn[3 * i], centersIn[3 * i + 1], centersIn[3 * i + 2], out[3 * j], out[3 * j + 1], out[3 * j + 2], VALUE_KL);
+  for (let i = 0; i < m; i++) {
+    if (stats.area[i] <= 0) continue;
+    const own = dv(i, mapping[i]);
+    let best = own - REMAP_MARGIN;
+    for (let j = 0; j < active.length; j++) {
+      const d = dv(i, j);
+      if (d < best) { best = d; mapping[i] = j; }
+    }
+  }
   return { mapping, centers: out, reason };
 }
 

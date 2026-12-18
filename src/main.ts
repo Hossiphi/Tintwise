@@ -2,7 +2,8 @@
 
 import "./style.css";
 import {
-  DEFAULT_SETTINGS, MODE_DEFAULTS, MODE_KEYS, type ModeValues, type Result, type RGBImage, type Settings, type TemplateStyle, type WorkerResponse,
+  DEFAULT_SETTINGS, MODE_KEYS, PROFILES, type Level, type ModeValues, type Result, type RGBImage, type Settings, type TemplateStyle,
+  type WorkerResponse,
 } from "./pipeline/types";
 import { boxAround, cropSize, DIN_FORMATS, fileLabel, finalFormat, motifSizeFor, parseSize, tilePlan } from "./pipeline/layout";
 import { BASE_PAINTS, kmMix, recipeDisplay } from "./pipeline/mixing";
@@ -10,28 +11,25 @@ import { labToRgb } from "./pipeline/color";
 import { cmykToRgbProof, printDeviation, rgbToCmyk } from "./pipeline/cmyk";
 import { focusCanvas, renderToCanvas } from "./render";
 
-type Key = "colors" | "minColorDistance" | "focus" | "detailContrast" | "minArea" | "minWidth" | "printerMargin"
+type Key = "colors" | "minColorDistance" | "focus" | "detailContrast" | "minWidth" | "printerMargin"
   | "lineWidth" | "smoothing" | "maxRegions";
-const SLIDERS: { title: string; host?: string; items: [Key, string, number, number, number, (v: number) => string][] }[] = [
-  { title: "Lines", host: "lineSliders", items: [
-    ["lineWidth", "Line width", 0.05, 2, 0.05, (v) => `${v.toFixed(2)} mm`],
-    ["smoothing", "Line smoothing", 0.3, 4, 0.1, (v) => v.toFixed(1)],
-  ] },
-  { title: "Colors", items: [
+/** The sliders: the most important ones are always visible, the others under "More settings". */
+const SLIDERS: { host: string; items: [Key, string, number, number, number, (v: number) => string][] }[] = [
+  { host: "mainSliders", items: [
     ["colors", "Number of colors", 2, 50, 1, (v) => v.toFixed(0)],
+    ["maxRegions", "Maximum regions", 10, 300, 5, (v) => v.toFixed(0)],
+    ["minWidth", "Minimum width", 0.5, 6, 0.1, (v) => `${v.toFixed(1)} mm`],
+    ["lineWidth", "Line width", 0.05, 2, 0.01, (v) => `${v.toFixed(2)} mm`],
+  ] },
+  { host: "advancedSliders", items: [
+    ["smoothing", "Line smoothing", 0.3, 4, 0.1, (v) => v.toFixed(1)],
     ["minColorDistance", "Minimum color distance", 1, 15, 0.5, (v) => `${v.toFixed(1)} ΔE`],
     ["focus", "Focus weighting", 0, 3, 0.1, (v) => v.toFixed(1)],
-  ] },
-  { title: "Details", items: [
     ["detailContrast", "Detail contrast", 5, 40, 1, (v) => `${v.toFixed(0)} ΔE`],
-    ["minArea", "Minimum area", 1, 30, 0.5, (v) => `${v.toFixed(1)} mm²`],
-    ["minWidth", "Minimum width", 0.5, 5, 0.1, (v) => `${v.toFixed(1)} mm`],
-    ["maxRegions", "Maximum regions", 10, 300, 5, (v) => v.toFixed(0)],
-  ] },
-  { title: "Printing", items: [
     ["printerMargin", "Printer margin", 0, 15, 0.5, (v) => `${v.toFixed(1)} mm`],
   ] },
 ];
+const LEVEL_NAMES: Record<Level, string> = { beginner: "Beginner", intermediate: "Intermediate", expert: "Expert" };
 
 /** Explanations shown on mouse-over (same wording as in the README). */
 const TIPS: Record<string, { title: string; text: string; left?: string; right?: string }> = {
@@ -65,21 +63,9 @@ const TIPS: Record<string, { title: string; text: string; left?: string; right?:
     left: "outlines follow the picture closely – more corners and small bumps",
     right: "rounder, calmer outlines – small wiggles and tiny regions disappear",
   },
-  size: {
-    title: "Final size",
-    text: "The size of the finished painting. Choose a DIN format, or <i>Custom size</i> to enter width × height in cm or inches – canvases often come in non-DIN sizes such as 40 × 50 cm or 16 × 20 in. Larger sizes give more and finer regions. Printing is always on A4; larger motifs are split across several pages.",
-  },
-  orientation: {
-    title: "Orientation",
-    text: "<i>Auto</i> follows the picture (a custom size is used exactly as entered). <i>Portrait</i> and <i>Landscape</i> turn the final format accordingly.",
-  },
-  crop: {
-    title: "Crop to fill the format",
-    text: "<b>On:</b> the picture is cropped so that it fills the format exactly, like a canvas – automatically around the image focus, or wherever you drag the frame in the <i>Original Image</i> view (double-click the frame for automatic again). <b>Off:</b> the whole picture is kept and fitted into the format – the motif gets smaller when the aspect ratios differ.",
-  },
   colors: {
     title: "Number of colors",
-    text: "How many paint colors the template uses. It is capped at the number of distinguishable colors in the picture – which depends on the minimum color distance: soft gradients and blended edges give many very similar nuances, so at a distance of 1 even a picture with about 15 flat colors offers 40–50. Coloring pages use up to 50 by default: there the lines decide how complicated the page is, not the colors.",
+    text: "How many paint colors the template uses. The artist level sets a suitable default (beginner 10, intermediate 12, expert 20). It is capped at the number of distinguishable colors in the picture – which depends on the minimum color distance: soft gradients and blended edges give many very similar nuances, so at a distance of 1 even a picture with about 15 flat colors offers 40–50. Coloring pages use up to 50 by default: there the lines decide how complicated the page is, not the colors.",
     left: "fewer colors – a simpler template with fewer, larger regions",
     right: "more colors – more shades and details, but more regions",
   },
@@ -97,21 +83,15 @@ const TIPS: Record<string, { title: string; text: string; left?: string; right?:
   },
   detailContrast: {
     title: "Detail contrast",
-    text: "Small, high-contrast details such as eye highlights, eyelashes, the nose or the mouth are kept even when they are smaller than the minimum size – down to a tenth of the minimum area. On a coloring page with drawn outlines it also decides how different a color must be to keep a line of its own (<i>Keep strong color edges</i>, default 25 ΔE).",
+    text: "Small, high-contrast details such as eye highlights, eyelashes, the nose or the mouth are kept even when they are narrower or smaller than the minimum width allows. On a coloring page with drawn outlines it also decides how different a color must be to keep a line of its own (<i>Keep strong color edges</i>, default 25 ΔE).",
     left: "more details are kept, even faint ones – more tiny regions",
     right: "only very strong details are kept – a cleaner template",
   },
-  minArea: {
-    title: "Minimum area",
-    text: "The smallest regular region in mm². Smaller regions are merged into their neighbors. It mainly affects the background, because high-contrast details are protected. Below about 5 mm² it changes little, because smoothing already removes the tiniest regions.",
-    left: "smaller regions are allowed – more detail, more tiny regions to paint",
-    right: "small regions are merged – fewer, larger regions that are easier to paint",
-  },
   minWidth: {
     title: "Minimum width",
-    text: "The narrowest regular region in mm. Narrower strips are merged into their neighbors (high-contrast details excepted).",
-    left: "thin strips are allowed – finer lines, but harder to paint",
-    right: "only wide regions – comfortable for thicker brushes",
+    text: "How wide every part of a region must be, in mm – roughly the width of the brush or pencil that will be used. This decides how difficult a template is to paint: narrower strips, thin arms and narrow necks of regions are given to their neighbors, and regions that are too small for a brush stroke disappear (high-contrast details excepted).",
+    left: "finer brushes – thin strips and small regions are allowed, more detail",
+    right: "thicker brushes – only wide regions, easier to paint",
   },
   printerMargin: {
     title: "Printer margin",
@@ -145,8 +125,15 @@ let drag: { sx: number; sy: number; cx: number; cy: number } | null = null;
 const style = (): TemplateStyle => ({ numbers: settings.numbers, lineWidth: settings.lineWidth });
 type Mode = "numbers" | "coloring";
 const pickMode = (s: Settings): ModeValues => Object.fromEntries(MODE_KEYS.map((key) => [key, s[key]])) as ModeValues;
+/** Who will paint the picture – null until chosen in the setup dialog. */
+let level: Level | null = null;
+const profile = (l: Level | null): Record<Mode, ModeValues> => {
+  const p = PROFILES[l ?? "intermediate"];
+  return { numbers: { ...p.numbers }, coloring: { ...p.coloring } };
+};
 /** Settings that every tab keeps separately. */
-let modeValues: Record<Mode, ModeValues> = { numbers: { ...MODE_DEFAULTS.numbers }, coloring: { ...MODE_DEFAULTS.coloring } };
+let modeValues = profile(level);
+const testMode = new URLSearchParams(location.search).has("test");
 /** Recent results, so switching tabs back and forth does not recompute. */
 const cache = new Map<string, Result>();
 const cacheKey = () => JSON.stringify({ ...settings, lineWidth: 0 });
@@ -154,8 +141,10 @@ const cacheKey = () => JSON.stringify({ ...settings, lineWidth: 0 });
 // ------------------------------------------------------------------ controls
 function setupControls(): void {
   const select = $<HTMLSelectElement>("format");
-  for (const f of Object.keys(DIN_FORMATS)) select.add(new Option(f, f));
-  select.value = settings.format;
+  for (const f of Object.keys(DIN_FORMATS)) {
+    const [w, h] = DIN_FORMATS[f];
+    select.add(new Option(`${f} (${w / 10} × ${h / 10} cm)`, f));
+  }
   select.onchange = changed;
   segmented("sizeMode", (v) => {
     $("dinRow").hidden = v !== "din";
@@ -192,8 +181,7 @@ function setupControls(): void {
   if (theme) clickSeg("theme", theme);
 
   for (const group of SLIDERS) {
-    const sec = group.host ? $(group.host) : document.createElement("section");
-    if (!group.host) sec.innerHTML = `<h2>${group.title}</h2>`;
+    const sec = $(group.host);
     for (const [key, label, min, max, step, fmt] of group.items) {
       const div = document.createElement("div");
       div.className = "slider";
@@ -210,22 +198,122 @@ function setupControls(): void {
         else changed();
       };
     }
-    if (!group.host) $("sliders").appendChild(sec);
   }
   $("reset").onclick = () => {
-    // resets both tabs; the current tab stays open
-    const mode = segValue("numbersMode") as Mode;
-    Object.assign(settings, DEFAULT_SETTINGS);
-    modeValues = { numbers: { ...MODE_DEFAULTS.numbers }, coloring: { ...MODE_DEFAULTS.coloring } };
-    select.value = settings.format;
-    clickSeg("sizeMode", "din");
-    clickSeg("orientation", "auto");
-    $<HTMLInputElement>("crop").checked = false;
-    for (const g of SLIDERS) for (const [key] of g.items) setSlider(key, settings[key]);
-    applyMode(modeValues[mode]);
+    // back to the defaults of the chosen artist level, in both tabs; size and level stay
+    setSlider("focus", DEFAULT_SETTINGS.focus);
+    setSlider("printerMargin", DEFAULT_SETTINGS.printerMargin);
+    modeValues = profile(level);
+    applyMode(modeValues[segValue("numbersMode") as Mode]);
     changed();
   };
   $("save").onclick = savePdf;
+  setupDialog();
+}
+
+// ------------------------------------------------------------------ setup dialog
+/** The two choices that every picture needs (who paints it, final size) are asked for in a
+ *  dialog when a picture is loaded, and stay in sight in the "Your project" card. */
+function setupDialog(): void {
+  const dlg = $<HTMLDialogElement>("setup");
+  segmented("level", (v) => {
+    if (v === level) return;
+    level = v as Level;
+    modeValues = profile(level); // the level decides the defaults of all sliders, in both tabs
+    applyMode(modeValues[segValue("numbersMode") as Mode]);
+    changed();
+  });
+  $("openSetup").onclick = openSetup;
+  $("setupOk").onclick = () => { if (setupComplete()) dlg.close(); };
+  dlg.addEventListener("cancel", (e) => { if (!setupComplete()) e.preventDefault(); });
+  dlg.addEventListener("close", () => {
+    updateSummary();
+    changed();
+  });
+}
+
+function openSetup(): void {
+  const dlg = $<HTMLDialogElement>("setup");
+  if (!dlg.open) dlg.showModal();
+  changed();
+}
+
+const setupOpen = () => $<HTMLDialogElement>("setup").open;
+const sizeChosen = () => segValue("sizeMode") === "custom" || $<HTMLSelectElement>("format").value !== "";
+const setupComplete = () => !!level && sizeChosen() && readSettings();
+
+/** "Your project" card and the state of the dialog button. */
+function updateSummary(): void {
+  const mode = segValue("numbersMode") as Mode;
+  const defaults = profile(level)[mode];
+  const adjusted = MODE_KEYS.some((k) => Math.abs(Number(settings[k]) - Number(defaults[k])) > 1e-6);
+  $("scLevel").textContent = level ? LEVEL_NAMES[level] + (adjusted ? " · adjusted" : "") : "not chosen yet";
+  let size = "not chosen yet";
+  if (sizeChosen() && readSettings()) {
+    if (image) {
+      const { fw, fh, label } = finalFormat(settings, image.w, image.h);
+      const din = !settings.size;
+      size = `${label} ${fw > fh ? "landscape" : "portrait"}${din ? ` (${fw / 10} × ${fh / 10} cm)` : ""}`;
+    } else size = settings.size ? settings.size : settings.format;
+    size += settings.crop ? " · cropped" : "";
+  }
+  $("scSize").textContent = size;
+  $("setupCard").classList.toggle("missing", !level || !sizeChosen());
+  const missing = [!level && "who will paint it", !sizeChosen() && "the final size"].filter(Boolean);
+  $("setupMissing").textContent = missing.length ? `Please choose ${missing.join(" and ")}.` : "";
+  $<HTMLButtonElement>("setupOk").disabled = !setupComplete();
+}
+
+/** The picture in the chosen format: crop frame, or the format with the fitted picture. */
+function drawSetupPreview(): void {
+  const canvas = $<HTMLCanvasElement>("setupPreview");
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = canvas.clientWidth * dpr;
+  canvas.height = canvas.clientHeight * dpr;
+  const ctx = canvas.getContext("2d")!;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const info = $("setupInfo");
+  info.classList.remove("warn");
+  if (!original || !image) { info.textContent = ""; return; }
+  if (!sizeChosen() || !readSettings()) { info.textContent = "Choose the final size to see how the picture fits."; return; }
+  const { fw, fh } = finalFormat(settings, image.w, image.h);
+  const ms = motifSizeFor(image.w, image.h, settings);
+  const pad = 14 * dpr;
+  const fit = (w: number, h: number) => Math.min((canvas.width - 2 * pad) / w, (canvas.height - 2 * pad) / h);
+  if (settings.crop) {
+    // the whole picture, dimmed outside the part that is used
+    const s = fit(image.w, image.h);
+    const ox = (canvas.width - image.w * s) / 2, oy = (canvas.height - image.h * s) / 2;
+    ctx.drawImage(original, ox, oy, image.w * s, image.h * s);
+    const [x0, y0, x1, y1] = cropFrame() ?? [0, 0, image.w, image.h];
+    ctx.fillStyle = "rgba(20, 20, 20, 0.55)";
+    ctx.beginPath();
+    ctx.rect(ox, oy, image.w * s, image.h * s);
+    ctx.rect(ox + x0 * s, oy + y0 * s, (x1 - x0) * s, (y1 - y0) * s);
+    ctx.fill("evenodd");
+    ctx.strokeStyle = "white";
+    ctx.lineWidth = 2 * dpr;
+    ctx.strokeRect(ox + x0 * s, oy + y0 * s, (x1 - x0) * s, (y1 - y0) * s);
+  } else {
+    // the format as a sheet, the picture fitted into it
+    const s = fit(fw, fh);
+    const ox = (canvas.width - fw * s) / 2, oy = (canvas.height - fh * s) / 2;
+    ctx.fillStyle = "white";
+    ctx.fillRect(ox, oy, fw * s, fh * s);
+    ctx.drawImage(original, ox + ((fw - ms.dw) / 2) * s, oy + ((fh - ms.dh) / 2) * s, ms.dw * s, ms.dh * s);
+    ctx.strokeStyle = "#888";
+    ctx.lineWidth = dpr;
+    ctx.setLineDash([5 * dpr, 4 * dpr]);
+    ctx.strokeRect(ox, oy, fw * s, fh * s);
+    ctx.setLineDash([]);
+  }
+  const n = tilePlan(ms.dw, ms.dh, settings.printerMargin).tiles.length;
+  let text = `Motif ${(ms.dw / 10).toFixed(1)} × ${(ms.dh / 10).toFixed(1)} cm · template on ${n} A4 page${n > 1 ? "s" : ""}`;
+  if (!settings.crop && (fw - ms.dw > 2 || fh - ms.dh > 2)) {
+    text += ` · the picture leaves ${fw - ms.dw > 2 ? `${((fw - ms.dw) / 10).toFixed(1)} cm of the width` : `${((fh - ms.dh) / 10).toFixed(1)} cm of the height`} empty – switch on cropping to fill the format`;
+    info.classList.add("warn");
+  }
+  info.textContent = text;
 }
 
 /** Shows the explanation of the hovered setting next to the sidebar. */
@@ -314,7 +402,9 @@ function readSettings(): boolean {
       return false;
     }
   } else {
-    settings.format = $<HTMLSelectElement>("format").value;
+    const f = $<HTMLSelectElement>("format").value;
+    if (!f) return false;
+    settings.format = f;
     settings.size = "";
   }
   return true;
@@ -322,6 +412,7 @@ function readSettings(): boolean {
 
 function showSize(valid: boolean): void {
   const el = $("sizeInfo");
+  if (!sizeChosen()) { el.textContent = "Choose the final size of your painting first."; return; }
   if (!valid) { el.textContent = "Please enter a valid size (2 cm – 5 m)."; return; }
   if (!image) { el.textContent = ""; return; }
   const ms = motifSizeFor(image.w, image.h, settings);
@@ -332,7 +423,9 @@ function showSize(valid: boolean): void {
 function changed(): void {
   const valid = readSettings();
   showSize(valid);
-  if (!image || !valid) return;
+  updateSummary();
+  if (setupOpen()) { drawSetupPreview(); return; } // computed when the dialog is closed
+  if (!image || !valid || !level) return;
   clearTimeout(timer);
   timer = window.setTimeout(start, 600); // wait briefly in case the slider keeps moving
 }
@@ -399,9 +492,9 @@ async function loadFile(file: File): Promise<void> {
   autoCenter = null;
   views = { [V.original]: c };
   setViews(V.original);
-  readSettings();
-  showSize(true);
-  start();
+  $("info").textContent = "";
+  // every picture needs a conscious choice of painter and final size
+  if (testMode && setupComplete()) changed(); else openSetup();
 }
 
 function escapeHtml(s: string): string {
@@ -410,7 +503,7 @@ function escapeHtml(s: string): string {
 
 // ------------------------------------------------------------------ computation
 function start(): void {
-  if (!image) return;
+  if (!image || !level || setupOpen()) return;
   if (!readSettings()) return;
   worker?.terminate(); // an outdated computation is simply stopped
   worker = null;
@@ -691,13 +784,21 @@ setupCropDrag();
 new ResizeObserver(draw).observe($("stage"));
 setViews(V.original);
 const params = new URLSearchParams(location.search);
+if (testMode) {
+  // automated tests skip the setup dialog: intermediate level, A4 (or ?level=…&format=…)
+  clickSeg("level", params.get("level") ?? "intermediate");
+  $<HTMLSelectElement>("format").value = params.get("format") ?? "A4";
+}
+updateSummary();
 if (params.has("example")) loadExample();
-if (params.has("test")) {
+if (testMode) {
   // hooks for automated browser tests
   Object.assign(window, {
     tintwiseTest: {
       ready: () => !!result && !running,
       show: (name: string) => setViews(name),
+      level: (v: Level) => clickSeg("level", v),
+      mode: (v: Mode) => clickSeg("numbersMode", v),
       png: (name: string) => (views[name] as HTMLCanvasElement).toDataURL("image/png").split(",")[1],
       pdfBase64: async () => {
         const { buildPdf } = await import("./pdf");
