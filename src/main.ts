@@ -365,8 +365,14 @@ async function loadFile(file: File): Promise<void> {
   try {
     bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
   } catch {
-    setStatus("This file could not be read as an image.");
-    return;
+    try {
+      // older browsers (Chromium < 118, e.g. older Brave versions) do not know "from-image";
+      // their default already follows the EXIF orientation
+      bitmap = await createImageBitmap(file);
+    } catch {
+      setStatus("This file could not be read as an image.");
+      return;
+    }
   }
   const s = Math.min(1, MAX_INPUT_PX / Math.max(bitmap.width, bitmap.height));
   const w = Math.round(bitmap.width * s), h = Math.round(bitmap.height * s);
