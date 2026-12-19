@@ -52,7 +52,12 @@ export function detectObjects(L: Int32Array, lab: Float32Array, sal: Float32Arra
   const dist = (a: number, b: number) => Math.hypot(sum[3 * a] / area[a] - sum[3 * b] / area[b],
     sum[3 * a + 1] / area[a] - sum[3 * b + 1] / area[b], sum[3 * a + 2] / area[a] - sum[3 * b + 2] / area[b]);
   const threshold = (a: number, b: number) => {
-    const f = Math.min(1, Math.max(fsum[a] / area[a], fsum[b] / area[b]) / opt.focusFrom);
+    // the smaller of the two also counts as in focus if it borders something in the focus (half of
+    // that focus value): the outline of a face does not merge into the background behind it
+    const small = area[a] < area[b] ? a : b;
+    let near = 0;
+    for (const t of adj[small].keys()) if (t !== a && t !== b) near = Math.max(near, fsum[t] / area[t]);
+    const f = Math.min(1, Math.max(fsum[a] / area[a], fsum[b] / area[b], 0.5 * near) / opt.focusFrom);
     const s = f * f * (3 - 2 * f); // smoothstep
     return opt.backgroundThreshold + (opt.focusThreshold - opt.backgroundThreshold) * s;
   };
@@ -189,15 +194,22 @@ export function absorbNarrowObjects(o: Objects, w: number, h: number, minRadiusP
   return { id, moved, details };
 }
 
-/** Pieces of a (object, color) label map smaller than `maxAreaPx` that touch an area of the same
- *  color in another object are merged into it (the one with the longest shared border): an object
- *  border that only cuts a small piece off an area of one color is no useful line. */
-export function mergeFragments(J: Int32Array, labelColor: number[], w: number, h: number, maxAreaPx: number, passes = 2): Int32Array {
+/** Pieces of a (object, color) label map smaller than `maxAreaPx` – or narrower than `minRadiusPx`
+ *  everywhere (a strip along a border) – that touch an area of the same color in another object
+ *  are merged into it (the one with the longest shared border): an object border that only cuts a
+ *  small piece or a strip off an area of one color is no useful line. */
+export function mergeFragments(J: Int32Array, labelColor: number[], w: number, h: number, maxAreaPx: number, passes = 2,
+  minRadiusPx = 0): Int32Array {
   for (let pass = 0; pass < passes; pass++) {
     const R = connectedRegions(J, w, h);
+    const radius = new Float32Array(R.n + 1);
+    if (minRadiusPx > 0) {
+      const inner = innerDistance(R.reg, w, h);
+      for (let p = 0; p < inner.length; p++) if (inner[p] > radius[R.reg[p]]) radius[R.reg[p]] = inner[p];
+    }
     const small = new Uint8Array(R.n + 1);
     let any = false;
-    for (let r = 1; r <= R.n; r++) if (R.area[r] < maxAreaPx) { small[r] = 1; any = true; }
+    for (let r = 1; r <= R.n; r++) if (R.area[r] < maxAreaPx || radius[r] + 0.5 < minRadiusPx) { small[r] = 1; any = true; }
     if (!any) break;
     // longest shared border with a same-colored region, per small region
     const contact = new Map<number, Map<number, number>>();

@@ -133,10 +133,20 @@ changed a slider.
 | line width / smoothing | 2 mm / 3.5 | 1.6 mm / 3 | 1.2 mm / 2.5 |
 | keep strong color edges (detail contrast) | off (35 ΔE) | off (30 ΔE) | on (25 ΔE) |
 
-For the example picture (A4), paint by numbers gives 118, 171 and 320 regions; the coloring page
+For the example picture (A4), paint by numbers gives 122, 147 and 239 regions; the coloring page
 22, 22 and 48 shapes (it reuses the outlines drawn in the picture, so beginner and intermediate
 differ only in line width there). Facial details – eyes with their highlights, nose, mouth – are kept at every
 level.
+
+**Shapes of the original (paint by numbers).** The picture is first divided into areas of one color
+(finely in the focus, coarsely in the background). Areas in the focus that are large enough to
+paint and stand out clearly from a neighbor – the white of an eye, an iris, teeth, a drawn outline
+– must come out in the template with a similar shape: each such area needs a palette color of its
+own (if the palette has none close enough, or would give it the color of a neighbor, the palette
+is merged to fewer colors and its color is added), and if the template does not cover it, covers
+much more than it or breaks it into pieces, its original shape is put back. So the eyes stay
+round and outlines stay closed lines even at the beginner level; such outlines may be narrower
+than the *Minimum width*.
 
 **Paint by numbers / Coloring page.** Two tabs, each keeps its own settings. *Paint by numbers*
 gives a classic template with numbered regions and light gray lines that disappear under the

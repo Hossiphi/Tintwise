@@ -12,8 +12,9 @@ import { nearestCenter, rng, weightedKmeans } from "./kmeans";
 import { boxAround, cropSize, finalFormat, motifSize, tilePlan } from "./layout";
 import { mixingRecipes } from "./mixing";
 import { placeNumbers } from "./numbers";
-import { absorbNarrowObjects, detectObjects, mergeFragments } from "./objects";
+import { absorbNarrowObjects, detectObjects, mergeFragments, type Objects } from "./objects";
 import { colorStats, mergePalette, sortPalette } from "./palette";
+import { addColors, countPieces, keyAreas, missingKeyColors, type KeyArea } from "./shapes";
 import {
   connectedRegions, DETAIL_AREA_FRACTION, DETAIL_MIN_MM2, innerDistance, DETAIL_MIN_WIDTH_MM, protectDetails, removeSmallRegions, removeThinParts, restoreSeparations,
   smoothEdges,
@@ -25,6 +26,9 @@ export type Progress = (fraction: number, text: string) => void;
 const AREA_PER_WIDTH2 = { numbers: 1, coloring: 0.8 };
 /** Objects in focus are told apart from this color difference (Lab) on. */
 const OBJECT_FOCUS_THRESHOLD = 8;
+/** Shape matching: areas from this focus value on are checked; a template area matches the original
+ *  one if it covers this share of it (recall) and lies mostly inside it (precision). */
+const KEY_FOCUS = 0.45, SHAPE_RECALL = 0.85, SHAPE_PRECISION = 0.5;
 
 /** Light spots enclosed by ink, smaller than `maxArea` and at least 2 × `minRadius` wide (no
  *  hairline gaps): mask with color index + 1 per pixel (0 = no hole) and the colors that occur.
@@ -168,6 +172,7 @@ export function processImage(input: RGBImage, st: Settings, name: string, progre
   // objects too narrow for the brush are absorbed by the object around them
   let objectId: Int32Array | null = null, objectMoved: Uint8Array | null = null, nObjects = 0;
   let objectDetail: Uint8Array = new Uint8Array(0), objectFocus: Float32Array = new Float32Array(0);
+  let original: Objects | null = null, keys: KeyArea[] = [];
   let objectLabels: Int32Array | null = null; // final (object, color) label per pixel
   let objectLab = new Float32Array(0), objectArea = new Float64Array(0), backgroundObject = -1;
   const objectAdj: Map<number, number>[] = [];
@@ -178,6 +183,9 @@ export function processImage(input: RGBImage, st: Settings, name: string, progre
     const a = absorbNarrowObjects(o, W, H, minRadiusPx, detailContrast);
     objectId = a.id; objectMoved = a.moved; nObjects = new Set(a.id).size;
     objectDetail = a.details; objectFocus = o.focus;
+    // shape matching: the areas of the original the template has to reproduce
+    original = o;
+    keys = keyAreas(o, W, H, minAreaPx, minRadiusPx, KEY_FOCUS, detailContrast);
     // neighbors of every object with the length of the shared border, and its mean color
     objectLab = new Float32Array(3 * o.n);
     const cnt = new Float64Array(o.n);
@@ -298,8 +306,8 @@ export function processImage(input: RGBImage, st: Settings, name: string, progre
     // with objects, regions are shaped within objects: the labels are (object, color) pairs, so an
     // object border is a region border even between two areas of the same color
     let labels = L0, nl = n, labelColor: number[] | null = null;
+    const key = new Map<number, number>(); // (object, color) → label
     if (objectId) {
-      const key = new Map<number, number>();
       labelColor = [];
       labels = new Int32Array(N);
       for (let p = 0; p < N; p++) {
@@ -320,12 +328,75 @@ export function processImage(input: RGBImage, st: Settings, name: string, progre
       L = removeThinParts(L, W, H, minRadiusPx, protect);
       L = removeSmallRegions(L, W, H, sal, minAreaPx, minRadiusPx, st.focus, protect);
     }
+    if (labelColor && original && keys.length) {
+      // shape matching: every important area of the original needs an area of its color with a
+      // similar shape in the template; where that is missing, the original shape is imprinted
+      const R = connectedRegions(L, W, H);
+      const depth = innerDistance(original.id, W, H);
+      const originalDepth = new Float32Array(original.n);
+      for (let p = 0; p < N; p++) if (depth[p] > originalDepth[original.id[p]]) originalDepth[original.id[p]] = depth[p];
+      const shaped = new Uint8Array(N); // matching or restored areas: kept through the cleanup below
+      let any = false;
+      for (const k of [...keys].sort((x, y) => y.area - x.area)) {
+        const la = original.lab.subarray(3 * k.obj, 3 * k.obj + 3);
+        let cA = 0, bd = Infinity;
+        for (let c = 0; c < n; c++) {
+          const d = Math.hypot(centers[3 * c] - la[0], centers[3 * c + 1] - la[1], centers[3 * c + 2] - la[2]);
+          if (d < bd) { bd = d; cA = c; }
+        }
+        // compared away from the border of the area (smoothed borders are no loss): the template
+        // must cover the inner part (recall) and must not reach far beyond the area (precision)
+        const t = Math.min(0.5 * minRadiusPx, 0.25 * originalDepth[k.obj]);
+        let inA = 0, match = 0, matchAll = 0;
+        const hit = new Set<number>();
+        for (let y = k.box[1]; y < k.box[3]; y++) for (let x = k.box[0]; x < k.box[2]; x++) {
+          const p = y * W + x;
+          if (original.id[p] !== k.obj) continue;
+          const same = labelColor[L[p]] === cA;
+          if (same) { matchAll++; hit.add(R.reg[p]); }
+          if (depth[p] < t) continue;
+          inA++;
+          if (same) match++;
+        }
+        let regionArea = 0;
+        for (const r of hit) regionArea += R.area[r];
+        const recall = inA ? match / inA : 1, precision = regionArea ? matchAll / regionArea : 0;
+        // ... and must not break it into pieces (a drawn line with gaps)
+        const fits = recall >= SHAPE_RECALL && precision >= SHAPE_PRECISION
+          && countPieces((p) => original.id[p] === k.obj && labelColor![L[p]] === cA, k.box, W, 4) <= 1;
+        if (fits) {
+          // it matches: it is kept as it is through the cleanup after the repairs
+          for (let y = k.box[1]; y < k.box[3]; y++) for (let x = k.box[0]; x < k.box[2]; x++) {
+            const p = y * W + x;
+            if (original.id[p] === k.obj && labelColor[L[p]] === cA) shaped[p] = 1;
+          }
+          continue;
+        }
+        // the original shape, as a whole (a drawn line stays a line, not dashes)
+        for (let y = k.box[1]; y < k.box[3]; y++) for (let x = k.box[0]; x < k.box[2]; x++) {
+          const p = y * W + x;
+          if (original.id[p] !== k.obj) continue;
+          const kk = objectId![p] * n + cA;
+          let j = key.get(kk);
+          if (j === undefined) { j = labelColor.length; key.set(kk, j); labelColor.push(cA); }
+          L[p] = j; shaped[p] = 1; any = true;
+        }
+      }
+      if (any) {
+        nl = labelColor.length;
+        const keepMask = Uint8Array.from(protect, (v, p) => v | shaped[p]);
+        L = removeThinParts(L, W, H, minRadiusPx, keepMask);
+        L = removeSmallRegions(L, W, H, sal, minAreaPx, minRadiusPx, st.focus, keepMask);
+      }
+    }
     // very light final smoothing (also for the staircase edges of protected details)
     L = smoothEdges(L, W, H, nl, 0.12 * ppm * Math.max(sm, 0.5), 0.12 * ppm * Math.max(sm, 0.5), t);
     if (labelColor) {
+      // crumbs (a thin restored line that the smoothing broke up) are no paintable area
+      L = removeSmallRegions(L, W, H, sal, fineDetail.minPx, 0, 0);
       // the objects already keep separate what was separate in the original
       // pieces that an object border cuts off an area of the same color go back to it
-      L = mergeFragments(L, labelColor, W, H, minAreaPx);
+      L = mergeFragments(L, labelColor, W, H, minAreaPx, 2, minRadiusPx);
       objectLabels = L;
       return Int32Array.from(L, (j) => labelColor![j]);
     }
@@ -344,7 +415,15 @@ export function processImage(input: RGBImage, st: Settings, name: string, progre
   let L: Int32Array = new Int32Array(0), centers: Float32Array = new Float32Array(0);
   for (let attempt = 0; attempt < 4; attempt++) {
     if (attempt) progress(Math.min(0.75, 0.35 + 0.15 * attempt), "Refining regions");
-    const m = mergePalette(candidates, candStats, target, st.minColorDistance, st.focus);
+    let m = mergePalette(candidates, candStats, target, st.minColorDistance, st.focus);
+    if (original) {
+      // shape matching: every important area needs a fitting color of its own – if some are
+      // missing, the palette is merged to fewer colors and theirs are added
+      const add = missingKeyColors(m.centers, keys, original, 0.5 * detailContrast, Math.max(1, Math.floor(target / 3)));
+      const extra = m.centers.length / 3 + add.length / 3 - target;
+      if (add.length && extra > 0) m = mergePalette(candidates, candStats, Math.max(2, target - extra), st.minColorDistance, st.focus);
+      if (add.length) addColors(m, candidates, candStats.area, add);
+    }
     centers = m.centers;
     L = cleanUp(Int32Array.from(Lcand, (c) => m.mapping[c]), centers);
     used = new Set(L).size;
